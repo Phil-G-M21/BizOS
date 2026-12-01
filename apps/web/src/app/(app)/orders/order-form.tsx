@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
+import { parseAmount } from "@/lib/validation";
+import { ErrorNotice, LoadingState, Spinner } from "@/components/feedback";
 import {
   VARIANTS_SELECT,
   variantPrice,
@@ -96,47 +100,63 @@ export function OrderForm({
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Set once a *new* order row exists but its items haven't saved yet, so
+  // pressing Save again completes that order instead of creating a second one.
+  const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
+
+  // The form stays hidden until customers and products have loaded: with
+  // empty lists, an edited order's lines/customer would look blank.
   useEffect(() => {
     async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
-      setBusinessId(business.id);
+      setBusinessId(lookup.businessId);
 
-      const [{ data: customersData }, { data: productsData }] = await Promise.all([
+      const [
+        { data: customersData, error: customersError },
+        { data: productsData, error: productsError },
+      ] = await Promise.all([
         supabase
           .from("customers")
           .select("id, name")
-          .eq("business_id", business.id)
+          .eq("business_id", lookup.businessId)
           .order("name", { ascending: true }),
         supabase
           .from("products")
           .select(`id, name, selling_price, ${VARIANTS_SELECT}`)
-          .eq("business_id", business.id)
+          .eq("business_id", lookup.businessId)
           .order("name", { ascending: true }),
       ]);
+      if (customersError || productsError) {
+        setLoadError(friendlyError(customersError ?? productsError));
+        return;
+      }
 
       setCustomers(customersData ?? []);
       setProducts((productsData ?? []).map(withVariants));
       setLoading(false);
     }
-    load();
+    load().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadKey]);
 
   function addLine() {
     setLines((current) => [...current, newLine()]);
@@ -191,7 +211,10 @@ export function OrderForm({
 
   function setLineQuantity(key: string, quantity: number) {
     setLines((current) =>
-      current.map((l) => (l.key === key ? { ...l, quantity: Math.max(1, quantity) } : l))
+      // Whole units only, at least 1.
+      current.map((l) =>
+        l.key === key ? { ...l, quantity: Math.max(1, Math.floor(quantity) || 1) } : l
+      )
     );
   }
 
@@ -199,10 +222,17 @@ export function OrderForm({
     () => lines.reduce((sum, l) => (l.productId ? sum + l.unitPrice * l.quantity : sum), 0),
     [lines]
   );
-  const deliveryFeeNumber = Number(deliveryFee) || 0;
+  const deliveryFeeParsed = parseAmount(deliveryFee, "Delivery fee");
+  // Shown in the running total; a negative/invalid fee is blocked at save.
+  const deliveryFeeNumber = deliveryFeeParsed.ok ? deliveryFeeParsed.value : 0;
   const orderTotal = itemsTotal + deliveryFeeNumber;
 
   async function save() {
+    if (saving) return;
+    if (!deliveryFeeParsed.ok) {
+      setError(deliveryFeeParsed.error);
+      return;
+    }
     const validLines = lines.filter((l) => l.productId);
     if (validLines.length === 0) {
       setError("Add at least one product line.");
@@ -224,7 +254,20 @@ export function OrderForm({
     setSaving(true);
     setError(null);
 
-    if (isEditing && orderId) {
+    const itemRows = (forOrderId: string) =>
+      validLines.map((l) => ({
+        order_id: forOrderId,
+        product_id: l.productId,
+        variant_id: l.variantId || null,
+        name: l.name,
+        unit_price: l.unitPrice,
+        quantity: l.quantity,
+      }));
+
+    // Editing an existing order, or retrying a new order whose row was
+    // created but whose items failed: update that row and replace its items.
+    const existingOrderId = (isEditing && orderId) || createdOrderId;
+    if (existingOrderId) {
       // Scoping by status here too (not just the page-level redirect) means a
       // stale tab can't push edits through after the order's stock/payment
       // triggers have already fired for it elsewhere.
@@ -235,43 +278,44 @@ export function OrderForm({
           delivery_fee: deliveryFeeNumber,
           total: orderTotal,
         })
-        .eq("id", orderId)
+        .eq("id", existingOrderId)
         .in("status", ["draft", "pending_payment"])
         .select("id");
 
-      if (updateError || !updated || updated.length === 0) {
+      if (updateError) {
         setSaving(false);
-        setError(updateError?.message ?? "This order can no longer be edited.");
+        setError(friendlyError(updateError));
+        return;
+      }
+      if (!updated || updated.length === 0) {
+        setSaving(false);
+        setError("This order can no longer be edited.");
         return;
       }
 
       const { error: deleteError } = await supabase
         .from("order_items")
         .delete()
-        .eq("order_id", orderId);
+        .eq("order_id", existingOrderId);
       if (deleteError) {
         setSaving(false);
-        setError(deleteError.message);
+        setError(friendlyError(deleteError));
         return;
       }
 
-      const { error: itemsError } = await supabase.from("order_items").insert(
-        validLines.map((l) => ({
-          order_id: orderId,
-          product_id: l.productId,
-          variant_id: l.variantId || null,
-          name: l.name,
-          unit_price: l.unitPrice,
-          quantity: l.quantity,
-        }))
-      );
+      const { error: itemsError } = await supabase
+        .from("order_items")
+        .insert(itemRows(existingOrderId));
 
-      setSaving(false);
       if (itemsError) {
-        setError(`Order updated, but its items failed to save (${itemsError.message}).`);
+        setSaving(false);
+        setError(
+          `The order was saved but its items weren't — ${friendlyError(itemsError)} Press Save again to retry.`
+        );
         return;
       }
 
+      // Leave `saving` on: the caller navigates away / closes the form.
       onSaved();
       return;
     }
@@ -290,34 +334,33 @@ export function OrderForm({
 
     if (orderError || !order) {
       setSaving(false);
-      setError(orderError?.message ?? "Could not create the order.");
+      setError(friendlyError(orderError, "Could not create the order."));
       return;
     }
 
-    const { error: itemsError } = await supabase.from("order_items").insert(
-      validLines.map((l) => ({
-        order_id: order.id,
-        product_id: l.productId,
-        variant_id: l.variantId || null,
-        name: l.name,
-        unit_price: l.unitPrice,
-        quantity: l.quantity,
-      }))
-    );
+    const { error: itemsError } = await supabase.from("order_items").insert(itemRows(order.id));
 
-    setSaving(false);
     if (itemsError) {
+      // Remember the new order so the next Save fills it in rather than
+      // creating a duplicate.
+      setCreatedOrderId(order.id);
+      setSaving(false);
       setError(
-        `Order #${order.id.slice(0, 8).toUpperCase()} was created but its items failed to save (${itemsError.message}). You can delete it from the orders list and try again.`
+        `Order #${order.id.slice(0, 8).toUpperCase()} was created but its items weren't saved — ${friendlyError(itemsError)} Press Save again to retry.`
       );
       return;
     }
 
+    // Leave `saving` on: the caller navigates away / closes the form.
     onSaved();
   }
 
   if (loading) {
-    return <p className="text-sm text-slate-500">Loading...</p>;
+    return loadError ? (
+      <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} />
+    ) : (
+      <LoadingState label="Loading customers and products..." />
+    );
   }
 
   return (
@@ -446,7 +489,7 @@ export function OrderForm({
         <strong className="text-lg text-teal-900">{cedis(orderTotal)}</strong>
       </div>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <ErrorNotice message={error} />}
 
       <div className="mt-2 flex justify-end gap-3">
         <button
@@ -458,8 +501,9 @@ export function OrderForm({
         <button
           onClick={save}
           disabled={saving}
-          className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
         >
+          {saving && <Spinner />}
           {saving ? "Saving..." : isEditing ? "Save changes" : "Save order"}
         </button>
       </div>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireBusiness } from "@/lib/business";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { ShareOrderActions } from "../share-order-actions";
 
 const cedis = (n: number) => "GH₵" + Number(n).toLocaleString();
@@ -48,14 +49,16 @@ export default async function OrderDetailPage({
     .eq("business_id", business.id)
     .single();
 
-  if (error || !order) {
-    redirect("/orders");
-  }
+  // Only a genuine "no such order" goes back to the list.
+  if (isNotFound(error)) redirect("/orders");
+  if (error || !order) throwLoadError("this order", error);
 
-  const { data: items } = await supabase
+  const { data: items, error: itemsError } = await supabase
     .from("order_items")
     .select("id, name, unit_price, quantity")
     .eq("order_id", id);
+  // Otherwise the order would show no items and a GH₵0 subtotal.
+  if (itemsError) throwLoadError("this order's items", itemsError);
   const itemRows = items ?? [];
 
   const customer = customerInfo(order.customers);

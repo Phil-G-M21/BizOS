@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 
 const STATUSES = [
   "draft",
@@ -54,6 +55,7 @@ export function OrderStatusSelect({ id, status }: { id: string; status: string }
   const [error, setError] = useState<string | null>(null);
 
   async function handleChange(next: string) {
+    if (saving || next === current) return;
     setSaving(true);
     setError(null);
 
@@ -66,7 +68,7 @@ export function OrderStatusSelect({ id, status }: { id: string; status: string }
         .eq("order_id", id);
       if (checkError) {
         setSaving(false);
-        setError(checkError.message);
+        setError(friendlyError(checkError));
         return;
       }
       const missing = ((items ?? []) as ItemCheckRow[]).filter(needsVariant);
@@ -89,8 +91,21 @@ export function OrderStatusSelect({ id, status }: { id: string; status: string }
       }
     }
 
+    // Show the new status optimistically, but put it back if the save fails —
+    // previously a failed save left the dropdown showing a status the order
+    // didn't have (and the DB fulfilment guard's message was swallowed).
+    const previous = current;
     setCurrent(next);
-    await supabase.from("orders").update({ status: next }).eq("id", id);
+    const { error: updateError } = await supabase
+      .from("orders")
+      .update({ status: next })
+      .eq("id", id);
+    if (updateError) {
+      setCurrent(previous);
+      setSaving(false);
+      setError(friendlyError(updateError, "Couldn't change the status."));
+      return;
+    }
     setSaving(false);
     router.refresh();
   }

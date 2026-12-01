@@ -3,6 +3,9 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError, isNotFound } from "@/lib/errors";
+import { ErrorNotice, LoadingState } from "@/components/feedback";
 import { OrderForm, type InitialOrderLine } from "../../order-form";
 
 const EDITABLE_STATUSES = ["draft", "pending_payment"];
@@ -20,23 +23,26 @@ export default function EditOrderPage({
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [deliveryFee, setDeliveryFee] = useState(0);
   const [lines, setLines] = useState<InitialOrderLine[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
 
   useEffect(() => {
     async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
 
@@ -44,11 +50,15 @@ export default function EditOrderPage({
         .from("orders")
         .select("id, status, customer_id, delivery_fee")
         .eq("id", id)
-        .eq("business_id", business.id)
+        .eq("business_id", lookup.businessId)
         .single();
 
-      if (fetchError || !order) {
+      if (isNotFound(fetchError)) {
         router.push("/orders");
+        return;
+      }
+      if (fetchError || !order) {
+        setLoadError(friendlyError(fetchError, "Couldn't load this order."));
         return;
       }
 
@@ -59,10 +69,16 @@ export default function EditOrderPage({
         return;
       }
 
-      const { data: items } = await supabase
+      const { data: items, error: itemsError } = await supabase
         .from("order_items")
         .select("product_id, variant_id, name, unit_price, quantity")
         .eq("order_id", id);
+      // Critical: saving replaces all of the order's lines, so opening the
+      // form after a failed item load would let the merchant wipe them.
+      if (itemsError) {
+        setLoadError(friendlyError(itemsError, "Couldn't load this order's items."));
+        return;
+      }
 
       setCustomerId(order.customer_id);
       setDeliveryFee(order.delivery_fee);
@@ -77,12 +93,18 @@ export default function EditOrderPage({
       );
       setLoading(false);
     }
-    load();
+    load().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, reloadKey]);
 
   if (loading) {
-    return <p className="text-sm text-slate-500">Loading...</p>;
+    return loadError ? (
+      <div className="max-w-2xl">
+        <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} />
+      </div>
+    ) : (
+      <LoadingState label="Loading order..." />
+    );
   }
 
   return (

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import { OrderStatusSelect } from "./order-status-select";
 import { DeleteButton } from "./delete-button";
 
@@ -24,11 +25,13 @@ function customerName(customers: unknown): string {
 export default async function OrdersPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: orders } = await supabase
+  const { data: orders, error } = await supabase
     .from("orders")
     .select("id, status, total, created_at, customers(name)")
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
+  // A failed load must not render as "No orders yet".
+  if (error) throwLoadError("orders", error);
 
   const rows = orders ?? [];
 
