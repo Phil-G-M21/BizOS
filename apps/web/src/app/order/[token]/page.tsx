@@ -1,5 +1,6 @@
 import { BriefcaseBusiness } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 
 const cedis = (n: number) => "GH₵" + Number(n).toLocaleString();
 
@@ -50,6 +51,9 @@ export default async function PublicOrderPage({
     .eq("public_token", token)
     .single();
 
+  // A failed request (e.g. the customer's connection dropped) shows the
+  // retryable error screen; only a genuinely unknown link says "not found".
+  if (error && !isNotFound(error)) throwLoadError("this order", error);
   if (error || !order) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f7f5f0] p-6 text-center">
@@ -63,10 +67,12 @@ export default async function PublicOrderPage({
     );
   }
 
-  const { data: items } = await supabase
+  const { data: items, error: itemsError } = await supabase
     .from("public_order_items")
     .select("name, unit_price, quantity")
     .eq("public_token", token);
+  // Otherwise the customer would see an order with no items.
+  if (itemsError) throwLoadError("this order's items", itemsError);
 
   const rows = items ?? [];
   const subtotal = rows.reduce((sum, item) => sum + Number(item.unit_price) * Number(item.quantity), 0);

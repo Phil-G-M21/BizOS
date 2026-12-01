@@ -37,10 +37,12 @@ export function friendlyError(
   return message || fallback;
 }
 
-// PostgREST's code for `.single()` matching no rows — a genuine "not found",
-// as opposed to a failed request.
+// A genuine "not found", as opposed to a failed request:
+// - PGRST116: `.single()` matched no rows.
+// - 22P02: the id in the URL isn't a valid uuid (a mistyped/truncated link),
+//   which can never match a row either.
 export function isNotFound(error: { code?: string } | null | undefined): boolean {
-  return error?.code === "PGRST116";
+  return error?.code === "PGRST116" || error?.code === "22P02";
 }
 
 // For server components: a failed load is thrown so the route's error.tsx shows

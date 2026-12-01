@@ -56,7 +56,14 @@ export function ErrorNotice({
 }
 
 // Shared body for the route error.tsx files.
-export function RouteError({ retry }: { retry: () => void }) {
+export function RouteError({
+  retry,
+  audience = "merchant",
+}: {
+  retry: () => void;
+  // Public pages (shop / order links) are seen by customers, not merchants.
+  audience?: "merchant" | "public";
+}) {
   return (
     <div className="mx-auto max-w-md py-16 text-center">
       <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50">
@@ -64,8 +71,9 @@ export function RouteError({ retry }: { retry: () => void }) {
       </div>
       <h2 className="mt-4 text-lg font-semibold text-slate-900">Couldn&apos;t load this page</h2>
       <p className="mt-1 text-sm text-slate-500">
-        This is usually a connection problem. Check your internet and try again — your data is
-        safe.
+        {audience === "merchant"
+          ? "This is usually a connection problem. Check your internet and try again — your data is safe."
+          : "This is usually a connection problem. Check your internet and try again."}
       </p>
       <button
         type="button"

@@ -1,5 +1,6 @@
 import { BriefcaseBusiness, MessageCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { waOrderLink } from "@/lib/whatsapp";
 import { PublicProductCard, type PublicProduct } from "./public-product-card";
 
@@ -20,6 +21,9 @@ export default async function PublicShopPage({
     .eq("id", businessId)
     .single();
 
+  // A failed request (e.g. the shopper's connection dropped) shows the
+  // retryable error screen; only a genuinely unknown link says "not found".
+  if (error && !isNotFound(error)) throwLoadError("this shop", error);
   if (error || !business) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f7f5f0] p-6 text-center">
@@ -33,11 +37,13 @@ export default async function PublicShopPage({
     );
   }
 
-  const { data: products } = await supabase
+  const { data: products, error: productsError } = await supabase
     .from("public_catalog_products")
     .select("id, name, selling_price, category, in_stock, image_url")
     .eq("business_id", businessId)
     .order("name", { ascending: true });
+  // Otherwise shoppers would see an empty shop.
+  if (productsError) throwLoadError("this shop's products", productsError);
 
   const rows: PublicProduct[] = products ?? [];
   const whatsappHref = business.whatsapp

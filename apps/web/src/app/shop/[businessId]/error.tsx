@@ -19,7 +19,7 @@ export default function Error({
 
   return (
     <div className="px-4">
-      <RouteError retry={retry} />
+      <RouteError retry={retry} audience="public" />
     </div>
   );
 }
