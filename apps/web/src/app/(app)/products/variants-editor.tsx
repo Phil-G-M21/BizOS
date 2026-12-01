@@ -1,5 +1,6 @@
 "use client";
 
+import { X } from "lucide-react";
 import type { ProductVariant } from "./product-shared";
 
 // One editable variant row. `id` is set for variants already saved; their
@@ -15,10 +16,14 @@ export type VariantRow = {
 };
 
 let variantKeySeq = 0;
-export function newVariantRow(stock = ""): VariantRow {
+export function newVariantRow(stock = "", name = ""): VariantRow {
   variantKeySeq += 1;
-  return { key: `variant-${variantKeySeq}`, name: "", price: "", stock, sku: "" };
+  return { key: `variant-${variantKeySeq}`, name, price: "", stock, sku: "" };
 }
+
+// Shortcut buttons only — the Name field stays free text for colours, shoe
+// numbers and anything custom.
+const QUICK_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
 
 export function variantRowFromSaved(v: ProductVariant): VariantRow {
   variantKeySeq += 1;
@@ -49,7 +54,7 @@ export function validateVariantRows(rows: VariantRow[]): string | null {
 }
 
 const input =
-  "w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
+  "w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 @md:px-2.5";
 
 export function VariantsEditor({
   rows,
@@ -64,15 +69,48 @@ export function VariantsEditor({
     onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
 
+  const usedNames = new Set(rows.map((r) => r.name.trim().toLowerCase()));
+
+  function addSize(size: string) {
+    if (usedNames.has(size.toLowerCase())) return;
+    onChange([...rows, newVariantRow("", size)]);
+  }
+
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-medium text-slate-700">
-          Variants <span className="font-normal text-slate-400">(optional — e.g. sizes or colours)</span>
-        </div>
+    // Container queries (@container / @md:) size the rows by the editor's own
+    // width, not the viewport — the sidebar and the max-w-lg card mean the
+    // viewport says little about how much room the row actually has.
+    <div className="@container">
+      <div className="text-sm font-medium text-slate-700">
+        Variants <span className="font-normal text-slate-400">(optional — e.g. sizes or colours)</span>
       </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-xs text-slate-500">Quick add:</span>
+        {QUICK_SIZES.map((size) => {
+          const added = usedNames.has(size.toLowerCase());
+          return (
+            <button
+              key={size}
+              type="button"
+              onClick={() => addSize(size)}
+              disabled={added}
+              aria-pressed={added}
+              title={added ? `${size} already added` : `Add ${size}`}
+              className={`min-w-10 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                added
+                  ? "cursor-default border-slate-200 bg-slate-100 text-slate-400"
+                  : "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100"
+              }`}
+            >
+              {size}
+            </button>
+          );
+        })}
+      </div>
+
       {rows.length > 0 && (
-        <p className="mt-1 text-xs text-slate-400">
+        <p className="mt-2 text-xs text-slate-400">
           Stock is tracked per variant. Leave a price blank to use the product price
           {productPrice ? ` (GH₵${productPrice})` : ""}.
         </p>
@@ -82,9 +120,9 @@ export function VariantsEditor({
         {rows.map((row) => (
           <div
             key={row.key}
-            className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[1.5fr_1fr_1fr_1fr_auto] sm:items-end"
+            className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 @md:grid-cols-[minmax(6rem,1.4fr)_minmax(4.5rem,1fr)_minmax(4.5rem,1fr)_minmax(4.5rem,1fr)_2.25rem] @md:items-end"
           >
-            <label className="col-span-2 text-xs font-medium text-slate-600 sm:col-span-1">
+            <label className="text-xs font-medium text-slate-600">
               Name
               <input
                 className={`${input} mt-1`}
@@ -137,9 +175,14 @@ export function VariantsEditor({
             <button
               type="button"
               onClick={() => onChange(rows.filter((r) => r.key !== row.key))}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+              aria-label={`Remove ${row.name.trim() || "variant"}`}
+              title="Remove variant"
+              className="flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 @md:h-[38px] @md:px-0"
             >
-              Remove
+              {/* Full label when stacked; a compact icon in the single-row layout
+                  so Name/Price/Stock keep the width. */}
+              <span className="@md:hidden">Remove</span>
+              <X className="hidden h-4 w-4 @md:block" />
             </button>
           </div>
         ))}
