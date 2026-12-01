@@ -3,6 +3,7 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 import { BriefcaseBusiness, Eye, EyeOff } from "lucide-react";
 
 const field =
@@ -41,12 +42,13 @@ function LoginForm() {
   }
 
   async function handleLogin() {
+    if (loading) return;
     setLoading(true);
     setError(null);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
     if (error) {
-      setError(error.message);
+      setError(friendlyError(error));
       return;
     }
     router.push("/dashboard");
@@ -54,6 +56,7 @@ function LoginForm() {
   }
 
   async function handleSignup() {
+    if (loading) return;
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -63,7 +66,7 @@ function LoginForm() {
     const { error } = await supabase.auth.signUp({ email, password });
     setLoading(false);
     if (error) {
-      setError(error.message);
+      setError(friendlyError(error));
       return;
     }
     // New account has no business yet, so send them to onboarding.
