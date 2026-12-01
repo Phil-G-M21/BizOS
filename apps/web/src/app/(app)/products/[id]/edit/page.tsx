@@ -309,7 +309,7 @@ export default function EditProductPage({
               />
             </label>
             <label className={label}>
-              Cost price
+              Cost price <span className="font-normal text-slate-400">(optional)</span>
               <input
                 className={field}
                 placeholder="0.00"

@@ -57,9 +57,9 @@ export function priceRange(product: Pick<Product, "selling_price" | "variants">)
 
 export const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
-// Product form numbers, validated (no negatives / non-numbers). Blank prices
-// stay 0 and a blank threshold stays the default, as before. `stock` is
-// omitted for variant products (their stock lives on the variants).
+// Product form numbers, validated (no negatives / non-numbers). Selling price
+// is required; a blank cost stays 0 and a blank threshold stays the default.
+// `stock` is omitted for variant products (their stock lives on the variants).
 export function parseProductNumbers(input: {
   selling: string;
   cost: string;
@@ -67,7 +67,7 @@ export function parseProductNumbers(input: {
   threshold: string;
 }) {
   return collect({
-    selling_price: parseAmount(input.selling, "Selling price"),
+    selling_price: parseAmount(input.selling, "Selling price", { required: true }),
     cost_price: parseAmount(input.cost, "Cost price"),
     stock_quantity:
       input.stock === undefined
