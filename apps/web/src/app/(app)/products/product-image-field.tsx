@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Package2, Upload, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -35,14 +36,22 @@ export function ProductImageField({
   businessId,
   imageUrl,
   onChange,
+  onBusyChange,
 }: {
   businessId: string | null;
   imageUrl: string | null;
   onChange: (url: string | null) => void;
+  // Lets the form disable Save while an upload is in flight, so a product
+  // isn't saved without the image the merchant just picked.
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const supabase = createClient();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploadingState] = useState(false);
+  function setUploading(busy: boolean) {
+    setUploadingState(busy);
+    onBusyChange?.(busy);
+  }
   const [error, setError] = useState<string | null>(null);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
 
@@ -74,7 +83,7 @@ export function ProductImageField({
 
     if (uploadError) {
       setUploading(false);
-      setError(uploadError.message);
+      setError(friendlyError(uploadError, "Couldn't upload the image."));
       URL.revokeObjectURL(preview);
       setLocalPreview(null);
       return;

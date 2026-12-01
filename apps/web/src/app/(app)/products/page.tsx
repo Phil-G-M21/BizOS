@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import { ProductGrid } from "./product-grid";
 import { ShareCatalogButton } from "./share-catalog-button";
 import { VARIANTS_SELECT, withVariants } from "./product-shared";
@@ -7,13 +8,15 @@ import { VARIANTS_SELECT, withVariants } from "./product-shared";
 export default async function ProductsPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: products } = await supabase
+  const { data: products, error } = await supabase
     .from("products")
     .select(
       `id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url, ${VARIANTS_SELECT}`
     )
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
+  // A failed load must not render as "No products yet".
+  if (error) throwLoadError("products", error);
 
   const rows = (products ?? []).map(withVariants);
 

@@ -1,3 +1,5 @@
+import { collect, parseAmount, parseCount } from "@/lib/validation";
+
 export type Product = {
   id: string;
   name: string;
@@ -54,6 +56,28 @@ export function priceRange(product: Pick<Product, "selling_price" | "variants">)
 }
 
 export const DEFAULT_LOW_STOCK_THRESHOLD = 5;
+
+// Product form numbers, validated (no negatives / non-numbers). Blank prices
+// stay 0 and a blank threshold stays the default, as before. `stock` is
+// omitted for variant products (their stock lives on the variants).
+export function parseProductNumbers(input: {
+  selling: string;
+  cost: string;
+  stock?: string;
+  threshold: string;
+}) {
+  return collect({
+    selling_price: parseAmount(input.selling, "Selling price"),
+    cost_price: parseAmount(input.cost, "Cost price"),
+    stock_quantity:
+      input.stock === undefined
+        ? ({ ok: true, value: 0 } as const)
+        : parseCount(input.stock, "Stock quantity"),
+    low_stock_threshold: parseCount(input.threshold, "Low stock threshold", {
+      fallback: DEFAULT_LOW_STOCK_THRESHOLD,
+    }),
+  });
+}
 
 export function isLowStock(product: Pick<Product, "stock_quantity" | "low_stock_threshold">) {
   return product.stock_quantity <= (product.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD);

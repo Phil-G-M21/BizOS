@@ -1,24 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { ActionButton } from "@/components/action-button";
 
 export function DeleteButton({ id }: { id: string }) {
-  const router = useRouter();
   const supabase = createClient();
 
-  async function del() {
-    if (!confirm("Delete this product?")) return;
-    await supabase.from("products").delete().eq("id", id);
-    router.refresh();
-  }
-
   return (
-    <button
-      onClick={del}
+    <ActionButton
+      confirmText="Delete this product?"
+      pendingLabel="Deleting..."
+      run={() => supabase.from("products").delete().eq("id", id)}
       className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
     >
       Delete
-    </button>
+    </ActionButton>
   );
 }

@@ -3,11 +3,16 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
+import { ErrorNotice, Spinner } from "@/components/feedback";
 import { ProductImageField } from "../product-image-field";
+import { parseProductNumbers } from "../product-shared";
 import {
   VariantsEditor,
   validateVariantRows,
   variantRowFields,
+  variantRowStock,
   type VariantRow,
 } from "../variants-editor";
 
@@ -26,35 +31,42 @@ export default function NewProductPage() {
   const [sku, setSku] = useState("");
   const [lowStockThreshold, setLowStockThreshold] = useState("5");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageUploading, setImageUploading] = useState(false);
   const [variants, setVariants] = useState<VariantRow[]>([]);
   const hasVariants = variants.length > 0;
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // The image field needs a business id to know where to upload before
+  // the product itself is ever saved, so this is fetched up front.
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
 
   useEffect(() => {
-    // The image field needs a business id to know where to upload before
-    // the product itself is ever saved, so this is fetched up front.
     async function loadBusiness() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
-      setBusinessId(business.id);
+      setBusinessId(lookup.businessId);
     }
-    loadBusiness();
+
+    loadBusiness().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadKey]);
 
   // Carry any stock already typed into the first variant, so switching to
   // variants doesn't silently drop it.
@@ -66,8 +78,22 @@ export default function NewProductPage() {
   }
 
   async function save() {
-    if (!businessId) return;
+    if (!businessId || loading || imageUploading) return;
 
+    if (!name.trim()) {
+      setError("Enter a product name.");
+      return;
+    }
+    const numbers = parseProductNumbers({
+      selling,
+      cost,
+      stock: hasVariants ? undefined : stock,
+      threshold: lowStockThreshold,
+    });
+    if (!numbers.ok) {
+      setError(numbers.error);
+      return;
+    }
     const variantError = validateVariantRows(variants);
     if (variantError) {
       setError(variantError);
@@ -83,13 +109,13 @@ export default function NewProductPage() {
       .from("products")
       .insert({
         business_id: businessId,
-        name,
-        selling_price: Number(selling) || 0,
-        cost_price: Number(cost) || 0,
-        stock_quantity: hasVariants ? 0 : Number(stock) || 0,
+        name: name.trim(),
+        selling_price: numbers.values.selling_price,
+        cost_price: numbers.values.cost_price,
+        stock_quantity: hasVariants ? 0 : numbers.values.stock_quantity,
         category,
         sku: sku.trim() || null,
-        low_stock_threshold: Number(lowStockThreshold) || 5,
+        low_stock_threshold: numbers.values.low_stock_threshold,
         image_url: imageUrl,
       })
       .select("id")
@@ -97,7 +123,7 @@ export default function NewProductPage() {
 
     if (error || !product) {
       setLoading(false);
-      setError(error?.message ?? "Could not save the product.");
+      setError(friendlyError(error, "Could not save the product."));
       return;
     }
 
@@ -106,7 +132,7 @@ export default function NewProductPage() {
         variants.map((v) => ({
           product_id: product.id,
           ...variantRowFields(v),
-          stock_quantity: Number(v.stock) || 0,
+          stock_quantity: variantRowStock(v),
         }))
       );
       if (variantsError) {
@@ -114,12 +140,12 @@ export default function NewProductPage() {
         // retrying doesn't leave a half-saved duplicate behind.
         await supabase.from("products").delete().eq("id", product.id);
         setLoading(false);
-        setError(`Could not save the variants (${variantsError.message}).`);
+        setError(`Could not save the variants — ${friendlyError(variantsError)}`);
         return;
       }
     }
 
-    setLoading(false);
+    // Leave `loading` on while navigating so the button can't be re-pressed.
     router.push("/products");
     router.refresh();
   }
@@ -136,9 +162,18 @@ export default function NewProductPage() {
         <p className="mt-1 text-sm text-slate-500">Add a new product to your catalog.</p>
       </div>
 
+      {loadError && (
+        <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} className="mb-4" />
+      )}
+
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="space-y-4">
-          <ProductImageField businessId={businessId} imageUrl={imageUrl} onChange={setImageUrl} />
+          <ProductImageField
+            businessId={businessId}
+            imageUrl={imageUrl}
+            onChange={setImageUrl}
+            onBusyChange={setImageUploading}
+          />
 
           <label className={label}>
             Product name
@@ -228,7 +263,7 @@ export default function NewProductPage() {
 
           <VariantsEditor rows={variants} onChange={changeVariants} productPrice={selling} />
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -240,10 +275,11 @@ export default function NewProductPage() {
           </button>
           <button
             onClick={save}
-            disabled={loading || !name || !businessId}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            disabled={loading || imageUploading || !name.trim() || !businessId}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
-            {loading ? "Saving..." : "Save product"}
+            {(loading || imageUploading || (!businessId && !loadError)) && <Spinner />}
+            {imageUploading ? "Uploading image..." : loading ? "Saving..." : !businessId && !loadError ? "Loading..." : "Save product"}
           </button>
         </div>
       </div>

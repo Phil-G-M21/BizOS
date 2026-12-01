@@ -3,13 +3,22 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError, isNotFound } from "@/lib/errors";
+import { ErrorNotice, LoadingState, Spinner } from "@/components/feedback";
 import { ProductImageField } from "../../product-image-field";
-import { VARIANTS_SELECT, withVariants, type ProductVariant } from "../../product-shared";
+import {
+  parseProductNumbers,
+  VARIANTS_SELECT,
+  withVariants,
+  type ProductVariant,
+} from "../../product-shared";
 import {
   VariantsEditor,
   validateVariantRows,
   variantRowFields,
   variantRowFromSaved,
+  variantRowStock,
   type VariantRow,
 } from "../../variants-editor";
 
@@ -34,30 +43,38 @@ export default function EditProductPage({
   const [sku, setSku] = useState("");
   const [lowStockThreshold, setLowStockThreshold] = useState("5");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageUploading, setImageUploading] = useState(false);
   const [savedVariants, setSavedVariants] = useState<ProductVariant[]>([]);
   const [variants, setVariants] = useState<VariantRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // The form is only shown once the product has loaded, so a failed load can
+  // never be saved back over the real product as blank fields.
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
+
   useEffect(() => {
     async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
-      setBusinessId(business.id);
+      setBusinessId(lookup.businessId);
 
       const { data: product, error: fetchError } = await supabase
         .from("products")
@@ -65,11 +82,17 @@ export default function EditProductPage({
           `id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url, ${VARIANTS_SELECT}`
         )
         .eq("id", id)
-        .eq("business_id", business.id)
+        .eq("business_id", lookup.businessId)
         .single();
 
-      if (fetchError || !product) {
+      // Only a genuine "no such product" goes back to the list; a failed
+      // request shows a retryable error instead.
+      if (isNotFound(fetchError)) {
         router.push("/products");
+        return;
+      }
+      if (fetchError || !product) {
+        setLoadError(friendlyError(fetchError, "Couldn't load this product."));
         return;
       }
 
@@ -87,9 +110,10 @@ export default function EditProductPage({
       setImageUrl(product.image_url ?? null);
       setLoading(false);
     }
-    load();
+
+    load().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, reloadKey]);
 
   const hadVariants = savedVariants.length > 0;
   const hasVariants = variants.length > 0;
@@ -106,6 +130,17 @@ export default function EditProductPage({
   }
 
   async function save() {
+    if (saving || imageUploading) return;
+    if (!name.trim()) {
+      setError("Enter a product name.");
+      return;
+    }
+    // Stock isn't edited here (it moves via Inventory), so it isn't validated.
+    const numbers = parseProductNumbers({ selling, cost, threshold: lowStockThreshold });
+    if (!numbers.ok) {
+      setError(numbers.error);
+      return;
+    }
     const variantError = validateVariantRows(variants);
     if (variantError) {
       setError(variantError);
@@ -129,7 +164,7 @@ export default function EditProductPage({
         .in("variant_id", removedIds);
       if (checkError) {
         setSaving(false);
-        setError(checkError.message);
+        setError(friendlyError(checkError));
         return;
       }
       if (usedItems && usedItems.length > 0) {
@@ -148,19 +183,19 @@ export default function EditProductPage({
     const { error: updateError } = await supabase
       .from("products")
       .update({
-        name,
-        selling_price: Number(selling) || 0,
-        cost_price: Number(cost) || 0,
+        name: name.trim(),
+        selling_price: numbers.values.selling_price,
+        cost_price: numbers.values.cost_price,
         category,
         sku: sku.trim() || null,
-        low_stock_threshold: Number(lowStockThreshold) || 5,
+        low_stock_threshold: numbers.values.low_stock_threshold,
         image_url: imageUrl,
       })
       .eq("id", id);
 
     if (updateError) {
       setSaving(false);
-      setError(updateError.message);
+      setError(friendlyError(updateError));
       return;
     }
 
@@ -173,7 +208,7 @@ export default function EditProductPage({
         .in("id", removedIds);
       if (deleteError) {
         setSaving(false);
-        setError(`Product saved, but removing variants failed (${deleteError.message}).`);
+        setError(`Product saved, but removing variants failed — ${friendlyError(deleteError)}`);
         return;
       }
     }
@@ -195,7 +230,7 @@ export default function EditProductPage({
         .eq("id", row.id!);
       if (variantError) {
         setSaving(false);
-        setError(`Product saved, but updating ${fields.name} failed (${variantError.message}).`);
+        setError(`Product saved, but updating ${fields.name} failed — ${friendlyError(variantError)}`);
         return;
       }
     }
@@ -206,17 +241,17 @@ export default function EditProductPage({
         newRows.map((v) => ({
           product_id: id,
           ...variantRowFields(v),
-          stock_quantity: Number(v.stock) || 0,
+          stock_quantity: variantRowStock(v),
         }))
       );
       if (insertError) {
         setSaving(false);
-        setError(`Product saved, but adding variants failed (${insertError.message}).`);
+        setError(`Product saved, but adding variants failed — ${friendlyError(insertError)}`);
         return;
       }
     }
 
-    setSaving(false);
+    // Leave `saving` on while navigating so the button can't be re-pressed.
     router.push("/products");
     router.refresh();
   }
@@ -226,7 +261,13 @@ export default function EditProductPage({
   const label = "block text-sm font-medium text-slate-700";
 
   if (loading) {
-    return <p className="text-sm text-slate-500">Loading...</p>;
+    return loadError ? (
+      <div className="max-w-lg">
+        <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} />
+      </div>
+    ) : (
+      <LoadingState label="Loading product..." />
+    );
   }
 
   return (
@@ -234,12 +275,17 @@ export default function EditProductPage({
       <div className="mb-5">
         <div className="text-sm font-medium text-slate-500">Products</div>
         <h1 className="text-2xl font-bold text-slate-900">Edit product</h1>
-        <p className="mt-1 text-sm text-slate-500">Update your product's details.</p>
+        <p className="mt-1 text-sm text-slate-500">Update your product&apos;s details.</p>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="space-y-4">
-          <ProductImageField businessId={businessId} imageUrl={imageUrl} onChange={setImageUrl} />
+          <ProductImageField
+            businessId={businessId}
+            imageUrl={imageUrl}
+            onChange={setImageUrl}
+            onBusyChange={setImageUploading}
+          />
 
           <label className={label}>
             Product name
@@ -337,7 +383,7 @@ export default function EditProductPage({
             </p>
           )}
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -349,10 +395,11 @@ export default function EditProductPage({
           </button>
           <button
             onClick={save}
-            disabled={saving || !name}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            disabled={saving || imageUploading || !name.trim()}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
-            {saving ? "Saving..." : "Save changes"}
+            {(saving || imageUploading) && <Spinner />}
+            {imageUploading ? "Uploading image..." : saving ? "Saving..." : "Save changes"}
           </button>
         </div>
       </div>

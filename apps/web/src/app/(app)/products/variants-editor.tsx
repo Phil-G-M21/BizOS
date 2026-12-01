@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
+import { parseAmount, parseCount } from "@/lib/validation";
 import type { ProductVariant } from "./product-shared";
 
 // One editable variant row. `id` is set for variants already saved; their
@@ -38,18 +39,38 @@ export function variantRowFromSaved(v: ProductVariant): VariantRow {
 }
 
 // Shape of a row as written to product_variants (stock only for new rows).
+// Rows are validated first (validateVariantRows), so parses here succeed.
 export function variantRowFields(row: VariantRow) {
+  const price = parseAmount(row.price, "Price");
   return {
     name: row.name.trim(),
-    selling_price: row.price.trim() === "" ? null : Number(row.price) || 0,
+    selling_price: row.price.trim() === "" || !price.ok ? null : price.value,
     sku: row.sku.trim() || null,
   };
+}
+
+// Starting stock for a new row (blank = 0).
+export function variantRowStock(row: VariantRow) {
+  const stock = parseCount(row.stock, "Stock");
+  return stock.ok ? stock.value : 0;
 }
 
 export function validateVariantRows(rows: VariantRow[]): string | null {
   const names = rows.map((r) => r.name.trim().toLowerCase());
   if (names.some((n) => !n)) return "Every variant needs a name.";
   if (new Set(names).size !== names.length) return "Variant names must be unique.";
+  for (const row of rows) {
+    const label = row.name.trim();
+    if (row.price.trim() !== "") {
+      const price = parseAmount(row.price, `${label} price`);
+      if (!price.ok) return price.error;
+    }
+    // Saved variants' stock is read-only here (moves via Inventory).
+    if (!row.id) {
+      const stock = parseCount(row.stock, `${label} starting stock`);
+      if (!stock.ok) return stock.error;
+    }
+  }
   return null;
 }
 

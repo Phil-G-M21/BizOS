@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Package2 } from "lucide-react";
 import { requireBusiness } from "@/lib/business";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { DeleteButton } from "../delete-button";
 import { DuplicateButton } from "../duplicate-button";
 import {
@@ -31,9 +32,10 @@ export default async function ProductDetailPage({
     .eq("business_id", business.id)
     .single();
 
-  if (error || !row) {
-    redirect("/products");
-  }
+  // Only a genuine "no such product" goes back to the list; a failed request
+  // shows the retryable error screen rather than making the product "vanish".
+  if (isNotFound(error)) redirect("/products");
+  if (error || !row) throwLoadError("this product", error);
 
   const product = withVariants(row);
   const hasVariants = product.variants.length > 0;

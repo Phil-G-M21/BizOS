@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
 
 type SourceProduct = {
   name: string;
@@ -21,30 +23,25 @@ export function DuplicateButton({ product }: { product: SourceProduct }) {
   const [error, setError] = useState<string | null>(null);
 
   async function duplicate() {
+    if (loading) return;
     setLoading(true);
     setError(null);
 
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) {
-      router.push("/login");
+    const lookup = await lookupBusiness(supabase);
+    if (lookup.status === "redirect") {
+      router.push(lookup.to);
       return;
     }
-
-    const { data: businesses } = await supabase
-      .from("businesses")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1);
-    const business = businesses?.[0];
-    if (!business) {
-      router.push("/onboarding");
+    if (lookup.status === "error") {
+      setLoading(false);
+      setError(lookup.message);
       return;
     }
 
     const { data: copy, error: insertError } = await supabase
       .from("products")
       .insert({
-        business_id: business.id,
+        business_id: lookup.businessId,
         name: `${product.name} (copy)`,
         selling_price: product.selling_price,
         cost_price: product.cost_price,
@@ -58,7 +55,7 @@ export function DuplicateButton({ product }: { product: SourceProduct }) {
 
     if (insertError || !copy) {
       setLoading(false);
-      setError(insertError?.message ?? "Could not duplicate this product.");
+      setError(friendlyError(insertError, "Could not duplicate this product."));
       return;
     }
 
@@ -76,7 +73,7 @@ export function DuplicateButton({ product }: { product: SourceProduct }) {
       );
       if (variantsError) {
         setLoading(false);
-        setError(`Copied the product, but not its variants (${variantsError.message}).`);
+        setError(`Copied the product, but not its variants — ${friendlyError(variantsError)}`);
         return;
       }
     }

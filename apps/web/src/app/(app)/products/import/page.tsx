@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { CheckCircle2, Download, Upload, XCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
 import { cedis } from "../product-shared";
 import {
   downloadImportTemplate,
@@ -32,32 +34,29 @@ export default function ImportProductsPage() {
   const validRows = rows.filter((r) => r.errors.length === 0);
   const invalidRows = rows.filter((r) => r.errors.length > 0);
 
-  async function ensureBusinessId() {
+  // Returns the business id, or null after redirecting / reporting `onError`.
+  async function ensureBusinessId(onError: (message: string) => void) {
     if (businessId) return businessId;
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) {
-      router.push("/login");
+    const lookup = await lookupBusiness(supabase);
+    if (lookup.status === "redirect") {
+      router.push(lookup.to);
       return null;
     }
-    const { data: businesses } = await supabase
-      .from("businesses")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1);
-    const business = businesses?.[0];
-    if (!business) {
-      router.push("/onboarding");
+    if (lookup.status === "error") {
+      onError(lookup.message);
       return null;
     }
-    setBusinessId(business.id);
-    return business.id;
+    setBusinessId(lookup.businessId);
+    return lookup.businessId;
   }
 
   async function handleFile(file: File) {
+    if (parsing) return;
     setFileError(null);
     setParsing(true);
     try {
-      await ensureBusinessId();
+      const id = await ensureBusinessId((message) => setFileError(message));
+      if (!id) return;
       const parsed = await parseImportFile(file);
       setRows(parsed);
       setStage("preview");
@@ -69,10 +68,11 @@ export default function ImportProductsPage() {
   }
 
   async function handleImport() {
+    if (importing) return;
     setImporting(true);
     setImportError(null);
 
-    const id = await ensureBusinessId();
+    const id = await ensureBusinessId((message) => setImportError(message));
     if (!id) {
       setImporting(false);
       return;
@@ -93,7 +93,7 @@ export default function ImportProductsPage() {
 
     setImporting(false);
     if (error) {
-      setImportError(error.message);
+      setImportError(friendlyError(error));
       return;
     }
     setImportedCount(payload.length);
