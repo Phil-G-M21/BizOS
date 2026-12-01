@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireBusiness } from "@/lib/business";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { cedis } from "../../../products/product-shared";
 import { AddButton } from "./add-button";
 
@@ -19,18 +20,22 @@ export default async function AddToCatalogPage({
     .eq("business_id", business.id)
     .single();
 
-  if (error || !catalog) {
-    redirect("/catalogs");
-  }
+  // Only a genuine "no such catalog" goes back to the list.
+  if (isNotFound(error)) redirect("/catalogs");
+  if (error || !catalog) throwLoadError("this catalog", error);
 
-  const [{ data: products }, { data: links }] = await Promise.all([
-    supabase
-      .from("products")
-      .select("id, name, selling_price, category")
-      .eq("business_id", business.id)
-      .order("name", { ascending: true }),
-    supabase.from("catalog_products").select("product_id").eq("catalog_id", id),
-  ]);
+  const [{ data: products, error: productsError }, { data: links, error: linksError }] =
+    await Promise.all([
+      supabase
+        .from("products")
+        .select("id, name, selling_price, category")
+        .eq("business_id", business.id)
+        .order("name", { ascending: true }),
+      supabase.from("catalog_products").select("product_id").eq("catalog_id", id),
+    ]);
+  if (productsError) throwLoadError("your products", productsError);
+  // Without the links every product would show "Add" again.
+  if (linksError) throwLoadError("this catalog's products", linksError);
 
   const addedIds = new Set((links ?? []).map((link) => link.product_id));
   const rows = products ?? [];

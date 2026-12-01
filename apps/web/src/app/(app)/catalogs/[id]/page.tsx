@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireBusiness } from "@/lib/business";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { ProductCard } from "../../products/product-card";
 import {
   VARIANTS_SELECT,
@@ -25,16 +26,18 @@ export default async function CatalogDetailPage({
     .eq("business_id", business.id)
     .single();
 
-  if (error || !catalog) {
-    redirect("/catalogs");
-  }
+  // Only a genuine "no such catalog" goes back to the list.
+  if (isNotFound(error)) redirect("/catalogs");
+  if (error || !catalog) throwLoadError("this catalog", error);
 
-  const { data: links } = await supabase
+  const { data: links, error: linksError } = await supabase
     .from("catalog_products")
     .select(
       `product_id, products(id, name, selling_price, cost_price, stock_quantity, category, ${VARIANTS_SELECT})`
     )
     .eq("catalog_id", id);
+  // Otherwise the catalog would look empty.
+  if (linksError) throwLoadError("this catalog's products", linksError);
 
   // PostgREST embeds a to-one relation as a single object, but without
   // generated Supabase types the client can't confirm that shape at compile

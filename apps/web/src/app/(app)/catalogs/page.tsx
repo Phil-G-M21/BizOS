@@ -1,15 +1,18 @@
 import Link from "next/link";
 import { Layers } from "lucide-react";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 
 export default async function CatalogsPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: catalogs } = await supabase
+  const { data: catalogs, error } = await supabase
     .from("catalogs")
     .select("id, name, created_at, catalog_products(count)")
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
+  // A failed load must not render as "No catalogs yet".
+  if (error) throwLoadError("catalogs", error);
 
   const rows = catalogs ?? [];
 
