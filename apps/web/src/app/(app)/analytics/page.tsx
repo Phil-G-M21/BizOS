@@ -1,4 +1,5 @@
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import {
   estimateGrossProfit,
   getDailySales,
@@ -32,16 +33,20 @@ function Stat({
 export default async function AnalyticsPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: orders } = await supabase
+  const { data: orders, error: ordersError } = await supabase
     .from("orders")
     .select("id, status, total, created_at")
     .eq("business_id", business.id);
+  if (ordersError) throwLoadError("orders", ordersError);
   const orderRows = orders ?? [];
 
-  const { data: products } = await supabase
+  const { data: products, error: productsError } = await supabase
     .from("products")
     .select("id, cost_price, stock_quantity, low_stock_threshold")
     .eq("business_id", business.id);
+  // Failed loads throw (retryable error screen) rather than rendering zeros
+  // that look like real figures — wrong numbers are worse than no numbers.
+  if (productsError) throwLoadError("products", productsError);
   const productRows = products ?? [];
 
   const { fulfilled, totalRevenue, paidCount, unpaidCount, totalOrders } =
@@ -51,19 +56,21 @@ export default async function AnalyticsPage() {
   let items: { product_id: string | null; name: string; unit_price: number; quantity: number }[] =
     [];
   if (fulfilledIds.length > 0) {
-    const { data: itemRows } = await supabase
+    const { data: itemRows, error: itemsError } = await supabase
       .from("order_items")
       .select("product_id, name, unit_price, quantity")
       .in("order_id", fulfilledIds);
+    if (itemsError) throwLoadError("order items", itemsError);
     items = itemRows ?? [];
   }
 
   const { profit: grossProfit, skipped } = estimateGrossProfit(items, productRows);
 
-  const { data: expenses } = await supabase
+  const { data: expenses, error: expensesError } = await supabase
     .from("expenses")
     .select("category, amount")
     .eq("business_id", business.id);
+  if (expensesError) throwLoadError("expenses", expensesError);
   const { total: totalExpenses, byCategory: expensesByCategory } = summarizeExpenses(
     expenses ?? []
   );

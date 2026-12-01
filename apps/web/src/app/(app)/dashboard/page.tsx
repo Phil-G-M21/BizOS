@@ -1,4 +1,5 @@
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import {
   estimateGrossProfit,
   getDailySales,
@@ -34,16 +35,20 @@ const cedis = (n: number) => "GH₵" + Math.round(n).toLocaleString();
 export default async function DashboardPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: products } = await supabase
+  const { data: products, error: productsError } = await supabase
     .from("products")
     .select("id, name, selling_price, cost_price, stock_quantity, low_stock_threshold")
     .eq("business_id", business.id);
+  // Failed loads throw (retryable error screen) rather than rendering zeros
+  // that look like real figures — wrong numbers are worse than no numbers.
+  if (productsError) throwLoadError("products", productsError);
   const productRows = products ?? [];
 
-  const { data: orders } = await supabase
+  const { data: orders, error: ordersError } = await supabase
     .from("orders")
     .select("id, status, total, created_at")
     .eq("business_id", business.id);
+  if (ordersError) throwLoadError("orders", ordersError);
   const orderRows = orders ?? [];
 
   const count = productRows.length;
@@ -65,10 +70,11 @@ export default async function DashboardPage() {
   let items: { product_id: string | null; name: string; unit_price: number; quantity: number }[] =
     [];
   if (fulfilledIds.length > 0) {
-    const { data: itemRows } = await supabase
+    const { data: itemRows, error: itemsError } = await supabase
       .from("order_items")
       .select("product_id, name, unit_price, quantity")
       .in("order_id", fulfilledIds);
+    if (itemsError) throwLoadError("order items", itemsError);
     items = itemRows ?? [];
   }
   const { profit: grossProfit } = estimateGrossProfit(
@@ -76,10 +82,11 @@ export default async function DashboardPage() {
     productRows.map((p) => ({ id: p.id, cost_price: p.cost_price }))
   );
 
-  const { data: expenses } = await supabase
+  const { data: expenses, error: expensesError } = await supabase
     .from("expenses")
     .select("category, amount")
     .eq("business_id", business.id);
+  if (expensesError) throwLoadError("expenses", expensesError);
   const { total: totalExpenses } = summarizeExpenses(expenses ?? []);
   const netProfit = grossProfit - totalExpenses;
 
