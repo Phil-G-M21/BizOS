@@ -19,12 +19,14 @@ export default async function ProductsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      {/* Title and actions stack until lg (see product-grid.tsx for why sm is
+          too early with the sidebar showing). */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <div className="text-sm font-medium text-slate-500">Products</div>
           <h1 className="text-3xl font-bold text-slate-900">All products</h1>
         </div>
-        <div className="flex w-fit flex-wrap gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <ShareCatalogButton businessId={business.id} />
           <Link
             href="/products/import"

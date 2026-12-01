@@ -5,12 +5,7 @@ import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { BriefcaseBusiness, Menu, X } from "lucide-react";
 import { NavContent } from "./nav-link";
-
-// Must match the (app) layout header's row height exactly (see layout.tsx) —
-// an explicit shared min-height on both is the only robust way to guarantee
-// their bottom borders line up, since letting each row's height emerge from
-// its own (different) content is what caused the mismatch in the first place.
-const HEADER_ROW_HEIGHT = "min-h-[96px]";
+import { HEADER_BAR } from "./header-bar";
 
 export function MobileNav({
   businessName,
@@ -69,9 +64,9 @@ export function MobileNav({
               role="presentation"
               onClick={() => setOpen(false)}
             />
-            <div className="fixed left-0 top-0 z-50 flex h-screen w-72 max-w-[85vw] flex-col bg-white shadow-2xl sm:hidden">
+            <div className="fixed left-0 top-0 z-50 flex h-dvh w-72 max-w-[85vw] flex-col bg-white shadow-2xl sm:hidden">
               <div
-                className={`flex ${HEADER_ROW_HEIGHT} shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4`}
+                className={`flex items-center justify-between gap-3 bg-white px-5 ${HEADER_BAR}`}
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 shadow-sm shadow-teal-900/20">

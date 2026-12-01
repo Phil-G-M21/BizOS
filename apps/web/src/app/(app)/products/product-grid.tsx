@@ -29,8 +29,10 @@ export function ProductGrid({ products }: { products: Product[] }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
+      {/* Stacks until lg: the sidebar takes 256px from sm up, so sm/md widths
+          are too narrow for search + pills side by side (they overlapped). */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative w-full min-w-0 lg:max-w-xs">
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
           <input
             value={search}

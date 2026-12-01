@@ -4,6 +4,7 @@ import { requireBusiness } from "@/lib/business";
 import { SignOutButton } from "./sign-out-button";
 import { NavContent } from "./nav-link";
 import { MobileNav } from "./mobile-nav";
+import { HEADER_BAR } from "./header-bar";
 
 export default async function AppLayout({
   children,
@@ -15,9 +16,14 @@ export default async function AppLayout({
   const initial = (user.email ?? "?").slice(0, 1).toUpperCase();
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white sm:flex sm:flex-col">
-        <div className="flex items-center gap-3 border-b border-slate-200 px-6 py-5">
+    // min-h-dvh (not 100vh/min-h-screen) so mobile browser chrome doesn't push
+    // the page past the visible viewport.
+    <div className="flex min-h-dvh bg-slate-50 text-slate-900">
+      {/* Sticky + viewport-height + self-start: the sidebar no longer stretches to
+          the full height of long pages (which left a tall dead column under
+          Settings); its nav scrolls on its own if it ever outgrows the viewport. */}
+      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white sm:sticky sm:top-0 sm:flex sm:h-dvh sm:flex-col sm:self-start">
+        <div className={`flex items-center gap-3 px-6 ${HEADER_BAR}`}>
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-700 shadow-sm shadow-teal-900/20">
             <BriefcaseBusiness className="h-5 w-5 text-white" />
           </div>
@@ -27,17 +33,16 @@ export default async function AppLayout({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-6 px-4 py-5">
+        <nav className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-5">
           <NavContent />
         </nav>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/80 backdrop-blur-xl">
-          {/* min-h-[96px] must exactly match mobile-nav.tsx's drawer header row —
-              an explicit shared height, not emergent from each side's own content,
-              is what keeps their bottom borders aligned. */}
-          <div className="flex min-h-[96px] items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+        {/* HEADER_BAR is shared with the sidebar's business block and the mobile
+            drawer header, so all three bottom borders line up exactly. */}
+        <header className={`sticky top-0 z-20 bg-white/80 backdrop-blur-xl ${HEADER_BAR}`}>
+          <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <MobileNav businessName={business.name} businessCategory={business.category} />
               <div className="min-w-0">
