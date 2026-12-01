@@ -895,7 +895,7 @@ const [catalogs, setCatalogs] = useState([
     ],
   });
 }} className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-white">Quick Add</button>
-                      <button onClick={() => { setSelectedNav("Products"); setScreen("products"); setProductView("import"); setShowProductMenu(false); }} className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-white">Import CSV / Excel</button>
+                      <button onClick={() => { setSelectedNav("Products"); setScreen("products"); setProductView("import"); setShowProductMenu(false); }} className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-white">Import CSV</button>
                       <button onClick={() => openActionPanel({ title: "Add from photos", description: "Choose product photos to prepare a new listing.", primaryLabel: "Choose photos" })} className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-white">Add from Photos</button>
                       <button onClick={() => openActionPanel({ title: "Duplicate product", description: "Create a copy of an existing product and give it a new name.", primaryLabel: "Duplicate product", fields: ["Product", "New product name"], selectOptions: { Product: products.map((product) => product.name) } })} className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-white">Duplicate Product</button>
                     </div>

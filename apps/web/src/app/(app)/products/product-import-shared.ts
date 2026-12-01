@@ -1,5 +1,4 @@
 import Papa from "papaparse";
-import * as XLSX from "xlsx";
 import { DEFAULT_LOW_STOCK_THRESHOLD } from "./product-shared";
 
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
@@ -40,8 +39,8 @@ const CANONICAL_BY_NORMALIZED: Record<string, CanonicalField> = Object.fromEntri
   IMPORT_TEMPLATE_HEADERS.map((field) => [normalizeHeader(field), field])
 ) as Record<string, CanonicalField>;
 
-// Accepts raw cell values from either CSV (strings) or Excel (strings, numbers,
-// or booleans depending on cell formatting) and cleans out currency/formatting noise.
+// Accepts raw cell values (CSV gives strings; non-string values are handled
+// defensively) and cleans out currency/formatting noise.
 function cleanNumber(raw: unknown): { value: number | null; error: string | null } {
   if (raw === null || raw === undefined) return { value: null, error: null };
 
@@ -81,22 +80,14 @@ async function readCsv(file: File): Promise<Record<string, unknown>[]> {
   });
 }
 
-async function readExcel(file: File): Promise<Record<string, unknown>[]> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: "array" });
-  const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) return [];
-  const sheet = workbook.Sheets[firstSheetName];
-  return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-}
-
 export class ImportFileError extends Error {}
 
 export async function parseImportFile(file: File): Promise<ImportRow[]> {
   const isCsv = file.name.toLowerCase().endsWith(".csv");
-  const isExcel = file.name.toLowerCase().endsWith(".xlsx");
-  if (!isCsv && !isExcel) {
-    throw new ImportFileError("Please upload a .csv or .xlsx file.");
+  if (!isCsv) {
+    throw new ImportFileError(
+      "Please upload a .csv file. (From Excel or Google Sheets: File → Save as / Download → CSV.)"
+    );
   }
   if (file.size > MAX_IMPORT_FILE_BYTES) {
     throw new ImportFileError("File is too large — please keep it under 5MB.");
@@ -104,9 +95,9 @@ export async function parseImportFile(file: File): Promise<ImportRow[]> {
 
   let rawRows: Record<string, unknown>[];
   try {
-    rawRows = isCsv ? await readCsv(file) : await readExcel(file);
+    rawRows = await readCsv(file);
   } catch {
-    throw new ImportFileError("Couldn't read that file. Make sure it's a valid CSV or Excel file.");
+    throw new ImportFileError("Couldn't read that file. Make sure it's a valid CSV file.");
   }
 
   if (rawRows.length === 0) {

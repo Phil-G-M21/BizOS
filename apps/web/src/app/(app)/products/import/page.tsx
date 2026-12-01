@@ -114,7 +114,7 @@ export default function ImportProductsPage() {
         <div className="text-sm font-medium text-slate-500">Products</div>
         <h1 className="text-2xl font-bold text-slate-900">Import products</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Upload a CSV or Excel file to add many products at once.
+          Upload a CSV file to add many products at once.
         </p>
       </div>
 
@@ -143,11 +143,11 @@ export default function ImportProductsPage() {
             >
               {parsing ? "Reading file..." : "Choose file"}
             </button>
-            <p className="mt-2 text-xs text-slate-400">CSV or XLSX, up to 5MB, 500 rows max.</p>
+            <p className="mt-2 text-xs text-slate-400">CSV only, up to 5MB, 500 rows max.</p>
             <input
               ref={inputRef}
               type="file"
-              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept=".csv,text/csv"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

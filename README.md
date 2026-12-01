@@ -70,7 +70,7 @@ Manage your entire product catalog from one place.
 - Product variants
 - Low-stock thresholds
 - Bulk product entry
-- CSV/Excel import
+- CSV import
 
 ---
 
