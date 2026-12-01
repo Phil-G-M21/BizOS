@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
+import { parseCount } from "@/lib/validation";
+import { ErrorNotice, LoadingState, Spinner } from "@/components/feedback";
 import { VARIANTS_SELECT, withVariants, type ProductVariant } from "../../products/product-shared";
 
 type Product = { id: string; name: string; stock_quantity: number; variants: ProductVariant[] };
@@ -29,45 +33,54 @@ export default function NewInventoryMovementPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
 
   useEffect(() => {
     async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
-      setBusinessId(business.id);
+      setBusinessId(lookup.businessId);
 
-      const { data: productsData } = await supabase
+      const { data: productsData, error: productsError } = await supabase
         .from("products")
         .select(`id, name, stock_quantity, ${VARIANTS_SELECT}`)
-        .eq("business_id", business.id)
+        .eq("business_id", lookup.businessId)
         .order("name", { ascending: true });
+      // An empty product list here would look like "you have no products".
+      if (productsError) {
+        setLoadError(friendlyError(productsError, "Couldn't load your products."));
+        return;
+      }
 
       setProducts((productsData ?? []).map(withVariants));
       setLoading(false);
     }
-    load();
+    load().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadKey]);
 
   const selectedProduct = products.find((p) => p.id === productId);
   const productVariants = selectedProduct?.variants ?? [];
 
   async function save() {
-    const qty = Number(quantity);
+    // A double-submitted movement would double the stock change.
+    if (saving) return;
     if (!productId) {
       setError("Choose a product.");
       return;
@@ -78,10 +91,13 @@ export default function NewInventoryMovementPage() {
       setError("Choose a variant.");
       return;
     }
-    if (!qty || qty <= 0) {
-      setError("Enter a quantity greater than 0.");
+    // Whole units, at least 1 (stock is an integer column).
+    const parsedQty = parseCount(quantity, "Quantity", { required: true, min: 1 });
+    if (!parsedQty.ok) {
+      setError(parsedQty.error);
       return;
     }
+    const qty = parsedQty.value;
     if (!businessId) return;
 
     const change = type === "adjustment" && direction === "decrease" ? -qty : qty;
@@ -99,18 +115,25 @@ export default function NewInventoryMovementPage() {
       note: note.trim() || null,
     });
 
-    setSaving(false);
     if (insertError) {
-      setError(insertError.message);
+      setSaving(false);
+      setError(friendlyError(insertError));
       return;
     }
 
+    // Leave `saving` on while navigating so the button can't be re-pressed.
     router.push("/inventory");
     router.refresh();
   }
 
   if (loading) {
-    return <p className="text-sm text-slate-500">Loading...</p>;
+    return loadError ? (
+      <div className="max-w-lg">
+        <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} />
+      </div>
+    ) : (
+      <LoadingState label="Loading products..." />
+    );
   }
 
   return (
@@ -208,7 +231,7 @@ export default function NewInventoryMovementPage() {
             />
           </label>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -221,8 +244,9 @@ export default function NewInventoryMovementPage() {
           <button
             onClick={save}
             disabled={saving}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
+            {saving && <Spinner />}
             {saving ? "Saving..." : "Save adjustment"}
           </button>
         </div>

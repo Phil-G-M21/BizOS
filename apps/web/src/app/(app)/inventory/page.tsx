@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 
 const DEFAULT_LOW_STOCK_THRESHOLD = 5;
 
@@ -35,7 +36,10 @@ function variantName(variants: unknown): string | null {
 export default async function InventoryPage() {
   const { supabase, business } = await requireBusiness();
 
-  const [{ data: products }, { data: transactions }] = await Promise.all([
+  const [
+    { data: products, error: productsError },
+    { data: transactions, error: transactionsError },
+  ] = await Promise.all([
     supabase
       .from("products")
       .select("id, name, stock_quantity, low_stock_threshold")
@@ -48,6 +52,9 @@ export default async function InventoryPage() {
       .order("created_at", { ascending: false })
       .limit(20),
   ]);
+  // Failed loads must not render as "No products yet" / no movements.
+  if (productsError) throwLoadError("stock levels", productsError);
+  if (transactionsError) throwLoadError("stock movements", transactionsError);
 
   const rows = products ?? [];
   const movements = transactions ?? [];
