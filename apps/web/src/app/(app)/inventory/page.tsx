@@ -26,6 +26,12 @@ function productName(products: unknown): string {
   return (row as { name?: string } | undefined)?.name ?? "—";
 }
 
+function variantName(variants: unknown): string | null {
+  if (!variants) return null;
+  const row = Array.isArray(variants) ? variants[0] : variants;
+  return (row as { name?: string } | undefined)?.name ?? null;
+}
+
 export default async function InventoryPage() {
   const { supabase, business } = await requireBusiness();
 
@@ -37,7 +43,7 @@ export default async function InventoryPage() {
       .order("name", { ascending: true }),
     supabase
       .from("inventory_transactions")
-      .select("id, type, change, note, created_at, products(name)")
+      .select("id, type, change, note, created_at, products(name), product_variants(name)")
       .eq("business_id", business.id)
       .order("created_at", { ascending: false })
       .limit(20),
@@ -161,6 +167,12 @@ export default async function InventoryPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="break-words font-medium text-slate-900">
                       {productName(movement.products)}
+                      {variantName(movement.product_variants) && (
+                        <span className="font-normal text-slate-500">
+                          {" "}
+                          · {variantName(movement.product_variants)}
+                        </span>
+                      )}
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${

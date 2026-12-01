@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { VARIANTS_SELECT, withVariants, type ProductVariant } from "../../products/product-shared";
 
-type Product = { id: string; name: string; stock_quantity: number };
+type Product = { id: string; name: string; stock_quantity: number; variants: ProductVariant[] };
 type MovementType = "restock" | "return" | "adjustment";
 
 const field =
@@ -20,6 +21,7 @@ export default function NewInventoryMovementPage() {
   const [products, setProducts] = useState<Product[]>([]);
 
   const [productId, setProductId] = useState("");
+  const [variantId, setVariantId] = useState("");
   const [type, setType] = useState<MovementType>("restock");
   const [direction, setDirection] = useState<"increase" | "decrease">("increase");
   const [quantity, setQuantity] = useState("");
@@ -50,21 +52,30 @@ export default function NewInventoryMovementPage() {
 
       const { data: productsData } = await supabase
         .from("products")
-        .select("id, name, stock_quantity")
+        .select(`id, name, stock_quantity, ${VARIANTS_SELECT}`)
         .eq("business_id", business.id)
         .order("name", { ascending: true });
 
-      setProducts(productsData ?? []);
+      setProducts((productsData ?? []).map(withVariants));
       setLoading(false);
     }
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const selectedProduct = products.find((p) => p.id === productId);
+  const productVariants = selectedProduct?.variants ?? [];
+
   async function save() {
     const qty = Number(quantity);
     if (!productId) {
       setError("Choose a product.");
+      return;
+    }
+    // A variant product's stock is the sum of its variants (DB trigger), so a
+    // movement must target a variant — never the product's stock directly.
+    if (productVariants.length > 0 && !variantId) {
+      setError("Choose a variant.");
       return;
     }
     if (!qty || qty <= 0) {
@@ -81,6 +92,7 @@ export default function NewInventoryMovementPage() {
     const { error: insertError } = await supabase.from("inventory_transactions").insert({
       business_id: businessId,
       product_id: productId,
+      variant_id: productVariants.length > 0 ? variantId : null,
       order_id: null,
       type,
       change,
@@ -116,7 +128,10 @@ export default function NewInventoryMovementPage() {
             <select
               className={field}
               value={productId}
-              onChange={(e) => setProductId(e.target.value)}
+              onChange={(e) => {
+                setProductId(e.target.value);
+                setVariantId("");
+              }}
             >
               <option value="">Select product</option>
               {products.map((p) => (
@@ -126,6 +141,24 @@ export default function NewInventoryMovementPage() {
               ))}
             </select>
           </label>
+
+          {productVariants.length > 0 && (
+            <label className={label}>
+              Variant
+              <select
+                className={field}
+                value={variantId}
+                onChange={(e) => setVariantId(e.target.value)}
+              >
+                <option value="">Select variant</option>
+                {productVariants.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} — {v.stock_quantity} in stock
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <label className={label}>
             Type
