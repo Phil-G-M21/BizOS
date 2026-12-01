@@ -42,11 +42,17 @@ export default async function AppLayout({
         {/* HEADER_BAR is shared with the sidebar's business block and the mobile
             drawer header, so all three bottom borders line up exactly. */}
         <header className={`sticky top-0 z-20 bg-white/80 backdrop-blur-xl ${HEADER_BAR}`}>
-          <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
+          {/* Left block takes the leftover space (flex-1 min-w-0) and clips/truncates
+              its text; the right block keeps its size. Every text line on the
+              left is single-line truncated — an unwrappable word ("TODAY") in a
+              shrunk min-w-0 box otherwise overflows visibly under the chip. */}
+          <div className="flex h-full items-center justify-between gap-4 px-4 sm:gap-6 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
               <MobileNav businessName={business.name} businessCategory={business.category} />
-              <div className="min-w-0">
-                <div className="text-xs uppercase tracking-[0.2em] text-slate-400">Today at</div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs uppercase tracking-[0.2em] text-slate-400">
+                  Today at
+                </div>
                 <div className="truncate text-lg font-semibold text-slate-900">
                   {business.name}
                 </div>
@@ -56,16 +62,19 @@ export default async function AppLayout({
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               <Link
                 href="/account"
-                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 transition hover:bg-slate-100"
+                title={user.email ?? undefined}
+                className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 transition hover:bg-slate-100"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#d97757] text-sm font-semibold text-white">
                   {initial}
                 </div>
-                <div className="hidden sm:block">
-                  <div className="max-w-[160px] truncate text-sm font-medium text-slate-900">
+                {/* Email shows from md (below that the sidebar leaves too little room);
+                    capped and ellipsised so the chip can't grow into the left text. */}
+                <div className="hidden min-w-0 md:block">
+                  <div className="max-w-[8rem] truncate text-sm font-medium text-slate-900 lg:max-w-[12rem]">
                     {user.email}
                   </div>
-                  <div className="text-xs text-slate-500">Merchant</div>
+                  <div className="truncate text-xs text-slate-500">Merchant</div>
                 </div>
               </Link>
               <SignOutButton />
