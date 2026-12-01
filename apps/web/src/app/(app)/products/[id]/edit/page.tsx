@@ -13,10 +13,6 @@ import {
   type VariantRow,
 } from "../../variants-editor";
 
-// Orders in these states haven't had stock applied yet; deleting a variant
-// they reference would make fulfilment move product-level stock instead.
-const OPEN_ORDER_STATUSES = ["draft", "pending_payment"];
-
 const CATEGORIES = ["Fashion", "Beauty", "Electronics", "Food", "Shoes", "Cosmetics", "Home", "Other"];
 
 export default function EditProductPage({
@@ -122,32 +118,28 @@ export default function EditProductPage({
     const keptIds = new Set(variants.filter((v) => v.id).map((v) => v.id));
     const removedIds = savedVariants.filter((v) => !keptIds.has(v.id)).map((v) => v.id);
 
+    // A variant that appears on any order line can never be deleted: whatever
+    // status that order is in, a later reversal or re-activation would move
+    // stock with variant_id = null (the FK sets it null on delete), hitting
+    // the product directly and breaking "product stock = sum of variants".
     if (removedIds.length > 0) {
-      const { data: openItems, error: checkError } = await supabase
+      const { data: usedItems, error: checkError } = await supabase
         .from("order_items")
-        .select("variant_id, orders!inner(id, status)")
-        .in("variant_id", removedIds)
-        .in("orders.status", OPEN_ORDER_STATUSES);
+        .select("variant_id")
+        .in("variant_id", removedIds);
       if (checkError) {
         setSaving(false);
         setError(checkError.message);
         return;
       }
-      if (openItems && openItems.length > 0) {
+      if (usedItems && usedItems.length > 0) {
         const blocked = savedVariants
-          .filter((v) => openItems.some((item) => item.variant_id === v.id))
+          .filter((v) => usedItems.some((item) => item.variant_id === v.id))
           .map((v) => v.name);
-        const orderRefs = Array.from(
-          new Set(
-            openItems.map((item) => {
-              const order = Array.isArray(item.orders) ? item.orders[0] : item.orders;
-              return `#${String(order?.id ?? "").slice(0, 8).toUpperCase()}`;
-            })
-          )
-        );
+        const plural = blocked.length > 1;
         setSaving(false);
         setError(
-          `Can't remove ${blocked.join(", ")} — still on open order${orderRefs.length === 1 ? "" : "s"} ${orderRefs.join(", ")}. Edit or cancel those orders first.`
+          `Can't remove ${blocked.join(", ")} — ${plural ? "they have" : "it has"} order history. To retire ${plural ? "them" : "it"}, keep ${plural ? "them" : "it"} and set ${plural ? "their" : "its"} stock to 0 from Inventory instead.`
         );
         return;
       }
