@@ -61,7 +61,7 @@ export default function EditOrderPage({
 
       const { data: items } = await supabase
         .from("order_items")
-        .select("product_id, name, unit_price, quantity")
+        .select("product_id, variant_id, name, unit_price, quantity")
         .eq("order_id", id);
 
       setCustomerId(order.customer_id);
@@ -69,6 +69,7 @@ export default function EditOrderPage({
       setLines(
         (items ?? []).map((item) => ({
           productId: item.product_id ?? "",
+          variantId: item.variant_id ?? null,
           name: item.name,
           unitPrice: item.unit_price,
           quantity: item.quantity,

@@ -3,16 +3,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import {
+  VARIANTS_SELECT,
+  variantPrice,
+  withVariants,
+  type ProductVariant,
+} from "../products/product-shared";
 
 type Customer = { id: string; name: string };
-type Product = { id: string; name: string; selling_price: number };
+type Product = { id: string; name: string; selling_price: number; variants: ProductVariant[] };
 type Line = {
   key: string;
   productId: string;
+  variantId: string; // "" when the product has no variants (or none picked yet)
   name: string;
   unitPrice: number;
   quantity: number;
 };
+
+// Stored on the order line so receipts/history read e.g. "Black Dress (Medium)".
+function variantLineName(product: Product, variant: ProductVariant) {
+  return `${product.name} (${variant.name})`;
+}
 
 const cedis = (n: number) => "GH₵" + n.toLocaleString();
 
@@ -27,21 +39,24 @@ const label = "block text-sm font-medium text-slate-700";
 let lineKeySeq = 0;
 function newLine(): Line {
   lineKeySeq += 1;
-  return { key: `line-${lineKeySeq}`, productId: "", name: "", unitPrice: 0, quantity: 1 };
+  return {
+    key: `line-${lineKeySeq}`,
+    productId: "",
+    variantId: "",
+    name: "",
+    unitPrice: 0,
+    quantity: 1,
+  };
 }
 
-function lineFromInitial(initial: {
-  productId: string;
-  name: string;
-  unitPrice: number;
-  quantity: number;
-}): Line {
+function lineFromInitial(initial: InitialOrderLine): Line {
   lineKeySeq += 1;
-  return { key: `line-${lineKeySeq}`, ...initial };
+  return { key: `line-${lineKeySeq}`, ...initial, variantId: initial.variantId ?? "" };
 }
 
 export type InitialOrderLine = {
   productId: string;
+  variantId?: string | null;
   name: string;
   unitPrice: number;
   quantity: number;
@@ -110,13 +125,13 @@ export function OrderForm({
           .order("name", { ascending: true }),
         supabase
           .from("products")
-          .select("id, name, selling_price")
+          .select(`id, name, selling_price, ${VARIANTS_SELECT}`)
           .eq("business_id", business.id)
           .order("name", { ascending: true }),
       ]);
 
       setCustomers(customersData ?? []);
-      setProducts(productsData ?? []);
+      setProducts((productsData ?? []).map(withVariants));
       setLoading(false);
     }
     load();
@@ -133,18 +148,45 @@ export function OrderForm({
 
   function setLineProduct(key: string, productId: string) {
     const product = products.find((p) => p.id === productId);
+    const needsVariant = (product?.variants.length ?? 0) > 0;
     setLines((current) =>
       current.map((l) =>
         l.key === key
           ? {
               ...l,
               productId,
+              variantId: "",
               name: product?.name ?? "",
-              unitPrice: product?.selling_price ?? 0,
+              // A variant product has no price until a variant is picked.
+              unitPrice: needsVariant ? 0 : product?.selling_price ?? 0,
             }
           : l
       )
     );
+  }
+
+  function setLineVariant(key: string, variantId: string) {
+    setLines((current) =>
+      current.map((l) => {
+        if (l.key !== key) return l;
+        const product = products.find((p) => p.id === l.productId);
+        const variant = product?.variants.find((v) => v.id === variantId);
+        if (!product || !variant) {
+          return { ...l, variantId: "", name: product?.name ?? "", unitPrice: 0 };
+        }
+        return {
+          ...l,
+          variantId,
+          name: variantLineName(product, variant),
+          unitPrice: variantPrice(variant, product),
+        };
+      })
+    );
+  }
+
+  // The variant on a line, if it still exists on that product.
+  function lineVariants(line: Line) {
+    return products.find((p) => p.id === line.productId)?.variants ?? [];
   }
 
   function setLineQuantity(key: string, quantity: number) {
@@ -164,6 +206,17 @@ export function OrderForm({
     const validLines = lines.filter((l) => l.productId);
     if (validLines.length === 0) {
       setError("Add at least one product line.");
+      return;
+    }
+    // A variant product's stock lives on its variants, so every such line must
+    // name one — otherwise fulfilment would move the product's stock directly.
+    const missingVariant = validLines.find((l) => {
+      const variants = lineVariants(l);
+      return variants.length > 0 && !variants.some((v) => v.id === l.variantId);
+    });
+    if (missingVariant) {
+      const product = products.find((p) => p.id === missingVariant.productId);
+      setError(`Choose a variant for ${product?.name ?? missingVariant.name}.`);
       return;
     }
     if (!businessId) return;
@@ -206,6 +259,7 @@ export function OrderForm({
         validLines.map((l) => ({
           order_id: orderId,
           product_id: l.productId,
+          variant_id: l.variantId || null,
           name: l.name,
           unit_price: l.unitPrice,
           quantity: l.quantity,
@@ -244,6 +298,7 @@ export function OrderForm({
       validLines.map((l) => ({
         order_id: order.id,
         product_id: l.productId,
+        variant_id: l.variantId || null,
         name: l.name,
         unit_price: l.unitPrice,
         quantity: l.quantity,
@@ -301,11 +356,41 @@ export function OrderForm({
                   <option value="">Select product</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} — {cedis(p.selling_price)}
+                      {p.name} —{" "}
+                      {p.variants.length > 0
+                        ? `${p.variants.length} variant${p.variants.length === 1 ? "" : "s"}`
+                        : cedis(p.selling_price)}
                     </option>
                   ))}
                 </select>
               </label>
+
+              {lineVariants(line).length > 0 && (
+                <label className="flex-1 text-sm font-medium text-slate-700">
+                  Variant
+                  <select
+                    className={`mt-1.5 w-full rounded-lg border bg-white px-3 py-2.5 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 ${
+                      line.variantId && lineVariants(line).some((v) => v.id === line.variantId)
+                        ? "border-slate-200"
+                        : "border-amber-300"
+                    }`}
+                    value={
+                      lineVariants(line).some((v) => v.id === line.variantId) ? line.variantId : ""
+                    }
+                    onChange={(e) => setLineVariant(line.key, e.target.value)}
+                  >
+                    <option value="">Select variant</option>
+                    {lineVariants(line).map((v) => {
+                      const product = products.find((p) => p.id === line.productId)!;
+                      return (
+                        <option key={v.id} value={v.id}>
+                          {v.name} — {cedis(variantPrice(v, product))} · {v.stock_quantity} in stock
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              )}
 
               <label className="w-full text-sm font-medium text-slate-700 sm:w-24">
                 Qty
