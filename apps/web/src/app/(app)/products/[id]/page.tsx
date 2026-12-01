@@ -4,7 +4,13 @@ import { Package2 } from "lucide-react";
 import { requireBusiness } from "@/lib/business";
 import { DeleteButton } from "../delete-button";
 import { DuplicateButton } from "../duplicate-button";
-import { isLowStock } from "../product-shared";
+import {
+  isLowStock,
+  priceRange,
+  VARIANTS_SELECT,
+  variantPrice,
+  withVariants,
+} from "../product-shared";
 
 const cedis = (n: number) => "GH₵" + Number(n).toLocaleString();
 
@@ -16,18 +22,21 @@ export default async function ProductDetailPage({
   const { id } = await params;
   const { supabase, business } = await requireBusiness();
 
-  const { data: product, error } = await supabase
+  const { data: row, error } = await supabase
     .from("products")
     .select(
-      "id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url"
+      `id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url, ${VARIANTS_SELECT}`
     )
     .eq("id", id)
     .eq("business_id", business.id)
     .single();
 
-  if (error || !product) {
+  if (error || !row) {
     redirect("/products");
   }
+
+  const product = withVariants(row);
+  const hasVariants = product.variants.length > 0;
 
   const lowStock = isLowStock(product);
   const stockLabel =
@@ -73,7 +82,7 @@ export default async function ProductDetailPage({
           <div>
             <div className="text-sm text-slate-500">Selling price</div>
             <div className="mt-1 text-2xl font-bold text-slate-900">
-              {cedis(product.selling_price)}
+              {priceRange(product)}
             </div>
           </div>
           <div>
@@ -86,8 +95,49 @@ export default async function ProductDetailPage({
 
         <div className="mt-5 flex items-center justify-between text-sm text-slate-500">
           <span>Stock</span>
-          <span className="font-semibold text-slate-900">{product.stock_quantity} units</span>
+          <span className="font-semibold text-slate-900">
+            {product.stock_quantity} units{hasVariants ? " total" : ""}
+          </span>
         </div>
+
+        {hasVariants && (
+          <div className="mt-5">
+            <div className="text-sm font-medium text-slate-700">Variants</div>
+            <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">Variant</th>
+                    <th className="px-4 py-2 font-medium">SKU</th>
+                    <th className="px-4 py-2 text-right font-medium">Price</th>
+                    <th className="px-4 py-2 text-right font-medium">Stock</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {product.variants.map((v) => (
+                    <tr key={v.id}>
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{v.name}</td>
+                      <td className="px-4 py-2.5 text-slate-500">{v.sku ?? "—"}</td>
+                      <td className="px-4 py-2.5 text-right text-slate-700">
+                        {cedis(variantPrice(v, product))}
+                        {v.selling_price === null && (
+                          <span className="ml-1 text-xs text-slate-400">(inherits)</span>
+                        )}
+                      </td>
+                      <td
+                        className={`px-4 py-2.5 text-right font-semibold ${
+                          v.stock_quantity === 0 ? "text-red-600" : "text-slate-900"
+                        }`}
+                      >
+                        {v.stock_quantity}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="mt-6 flex justify-end gap-3">
           <DuplicateButton
@@ -98,6 +148,7 @@ export default async function ProductDetailPage({
               category: product.category,
               sku: product.sku,
               low_stock_threshold: product.low_stock_threshold,
+              variants: product.variants,
             }}
           />
           <Link

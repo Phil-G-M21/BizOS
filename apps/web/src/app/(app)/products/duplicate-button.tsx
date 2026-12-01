@@ -11,6 +11,7 @@ type SourceProduct = {
   category: string | null;
   sku: string | null;
   low_stock_threshold: number | null;
+  variants?: { name: string; selling_price: number | null; sku: string | null }[];
 };
 
 export function DuplicateButton({ product }: { product: SourceProduct }) {
@@ -55,11 +56,32 @@ export function DuplicateButton({ product }: { product: SourceProduct }) {
       .select("id")
       .single();
 
-    setLoading(false);
     if (insertError || !copy) {
+      setLoading(false);
       setError(insertError?.message ?? "Could not duplicate this product.");
       return;
     }
+
+    // Copy the variant structure (names/prices/SKUs) but not stock — the copy
+    // starts empty, just like a duplicated plain product.
+    if (product.variants && product.variants.length > 0) {
+      const { error: variantsError } = await supabase.from("product_variants").insert(
+        product.variants.map((v) => ({
+          product_id: copy.id,
+          name: v.name,
+          selling_price: v.selling_price,
+          sku: v.sku,
+          stock_quantity: 0,
+        }))
+      );
+      if (variantsError) {
+        setLoading(false);
+        setError(`Copied the product, but not its variants (${variantsError.message}).`);
+        return;
+      }
+    }
+
+    setLoading(false);
 
     router.push(`/products/${copy.id}/edit`);
   }

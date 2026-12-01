@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
 import { ProductGrid } from "./product-grid";
 import { ShareCatalogButton } from "./share-catalog-button";
+import { VARIANTS_SELECT, withVariants } from "./product-shared";
 
 export default async function ProductsPage() {
   const { supabase, business } = await requireBusiness();
@@ -9,12 +10,12 @@ export default async function ProductsPage() {
   const { data: products } = await supabase
     .from("products")
     .select(
-      "id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url"
+      `id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url, ${VARIANTS_SELECT}`
     )
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
 
-  const rows = products ?? [];
+  const rows = (products ?? []).map(withVariants);
 
   return (
     <div className="space-y-6">

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Package2 } from "lucide-react";
-import { cedis, isLowStock, type Product } from "./product-shared";
+import { cedis, isLowStock, priceRange, type Product } from "./product-shared";
 
 export type { Product };
 
@@ -53,7 +53,7 @@ export function ProductCard({ product, actions }: { product: Product; actions: R
       <div className="mt-4 grid grid-cols-2 gap-3 border-y border-slate-100 py-3">
         <div>
           <div className="text-xs text-slate-500">Selling price</div>
-          <div className="mt-1 font-bold text-slate-900">{cedis(product.selling_price)}</div>
+          <div className="mt-1 font-bold text-slate-900">{priceRange(product)}</div>
         </div>
         <div>
           <div className="text-xs text-slate-500">Cost price</div>
@@ -65,6 +65,21 @@ export function ProductCard({ product, actions }: { product: Product; actions: R
         <span>Stock</span>
         <span className="font-semibold text-slate-900">{product.stock_quantity} units</span>
       </div>
+
+      {product.variants && product.variants.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {product.variants.map((v) => (
+            <span
+              key={v.id}
+              className={`rounded-full px-2 py-0.5 text-xs ${
+                v.stock_quantity === 0 ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {v.name} · {v.stock_quantity}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="mt-5 flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
         {actions}

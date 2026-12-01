@@ -4,6 +4,18 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ProductImageField } from "../../product-image-field";
+import { VARIANTS_SELECT, withVariants, type ProductVariant } from "../../product-shared";
+import {
+  VariantsEditor,
+  validateVariantRows,
+  variantRowFields,
+  variantRowFromSaved,
+  type VariantRow,
+} from "../../variants-editor";
+
+// Orders in these states haven't had stock applied yet; deleting a variant
+// they reference would make fulfilment move product-level stock instead.
+const OPEN_ORDER_STATUSES = ["draft", "pending_payment"];
 
 const CATEGORIES = ["Fashion", "Beauty", "Electronics", "Food", "Shoes", "Cosmetics", "Home", "Other"];
 
@@ -26,6 +38,8 @@ export default function EditProductPage({
   const [sku, setSku] = useState("");
   const [lowStockThreshold, setLowStockThreshold] = useState("5");
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [savedVariants, setSavedVariants] = useState<ProductVariant[]>([]);
+  const [variants, setVariants] = useState<VariantRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -52,7 +66,7 @@ export default function EditProductPage({
       const { data: product, error: fetchError } = await supabase
         .from("products")
         .select(
-          "id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url"
+          `id, name, selling_price, cost_price, stock_quantity, category, sku, low_stock_threshold, image_url, ${VARIANTS_SELECT}`
         )
         .eq("id", id)
         .eq("business_id", business.id)
@@ -62,6 +76,10 @@ export default function EditProductPage({
         router.push("/products");
         return;
       }
+
+      const { variants: loadedVariants } = withVariants(product);
+      setSavedVariants(loadedVariants);
+      setVariants(loadedVariants.map(variantRowFromSaved));
 
       setName(product.name);
       setSelling(String(product.selling_price));
@@ -77,9 +95,63 @@ export default function EditProductPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const hadVariants = savedVariants.length > 0;
+  const hasVariants = variants.length > 0;
+  // A plain product with stock is about to become a variant product: the
+  // trigger will replace its stock with the variants' total.
+  const convertingWithStock = !hadVariants && hasVariants && stockQuantity > 0;
+  const removingAllVariants = hadVariants && !hasVariants;
+
+  function changeVariants(next: VariantRow[]) {
+    if (!hadVariants && variants.length === 0 && next.length === 1 && stockQuantity > 0) {
+      next = [{ ...next[0], stock: String(stockQuantity) }];
+    }
+    setVariants(next);
+  }
+
   async function save() {
+    const variantError = validateVariantRows(variants);
+    if (variantError) {
+      setError(variantError);
+      return;
+    }
+
     setSaving(true);
     setError(null);
+
+    const keptIds = new Set(variants.filter((v) => v.id).map((v) => v.id));
+    const removedIds = savedVariants.filter((v) => !keptIds.has(v.id)).map((v) => v.id);
+
+    if (removedIds.length > 0) {
+      const { data: openItems, error: checkError } = await supabase
+        .from("order_items")
+        .select("variant_id, orders!inner(id, status)")
+        .in("variant_id", removedIds)
+        .in("orders.status", OPEN_ORDER_STATUSES);
+      if (checkError) {
+        setSaving(false);
+        setError(checkError.message);
+        return;
+      }
+      if (openItems && openItems.length > 0) {
+        const blocked = savedVariants
+          .filter((v) => openItems.some((item) => item.variant_id === v.id))
+          .map((v) => v.name);
+        const orderRefs = Array.from(
+          new Set(
+            openItems.map((item) => {
+              const order = Array.isArray(item.orders) ? item.orders[0] : item.orders;
+              return `#${String(order?.id ?? "").slice(0, 8).toUpperCase()}`;
+            })
+          )
+        );
+        setSaving(false);
+        setError(
+          `Can't remove ${blocked.join(", ")} — still on open order${orderRefs.length === 1 ? "" : "s"} ${orderRefs.join(", ")}. Edit or cancel those orders first.`
+        );
+        return;
+      }
+    }
 
     const { error: updateError } = await supabase
       .from("products")
@@ -94,11 +166,65 @@ export default function EditProductPage({
       })
       .eq("id", id);
 
-    setSaving(false);
     if (updateError) {
+      setSaving(false);
       setError(updateError.message);
       return;
     }
+
+    // Variant changes. Existing variants never have their stock written here —
+    // that moves through Inventory (and order triggers) so it stays audited.
+    if (removedIds.length > 0) {
+      const { error: deleteError } = await supabase
+        .from("product_variants")
+        .delete()
+        .in("id", removedIds);
+      if (deleteError) {
+        setSaving(false);
+        setError(`Product saved, but removing variants failed (${deleteError.message}).`);
+        return;
+      }
+    }
+
+    for (const row of variants.filter((v) => v.id)) {
+      const saved = savedVariants.find((v) => v.id === row.id);
+      const fields = variantRowFields(row);
+      if (
+        saved &&
+        saved.name === fields.name &&
+        saved.selling_price === fields.selling_price &&
+        saved.sku === fields.sku
+      ) {
+        continue;
+      }
+      const { error: variantError } = await supabase
+        .from("product_variants")
+        .update(fields)
+        .eq("id", row.id!);
+      if (variantError) {
+        setSaving(false);
+        setError(`Product saved, but updating ${fields.name} failed (${variantError.message}).`);
+        return;
+      }
+    }
+
+    const newRows = variants.filter((v) => !v.id);
+    if (newRows.length > 0) {
+      const { error: insertError } = await supabase.from("product_variants").insert(
+        newRows.map((v) => ({
+          product_id: id,
+          ...variantRowFields(v),
+          stock_quantity: Number(v.stock) || 0,
+        }))
+      );
+      if (insertError) {
+        setSaving(false);
+        setError(`Product saved, but adding variants failed (${insertError.message}).`);
+        return;
+      }
+    }
+
+    setSaving(false);
     router.push("/products");
     router.refresh();
   }
@@ -160,9 +286,16 @@ export default function EditProductPage({
             <div>
               <div className={label}>Stock quantity</div>
               <div className="mt-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-2.5 text-sm text-slate-500">
-                {stockQuantity} units
+                {hasVariants
+                  ? variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
+                  : removingAllVariants
+                    ? 0
+                    : stockQuantity}{" "}
+                units
               </div>
-              <p className="mt-1 text-xs text-slate-400">Adjust stock from Inventory.</p>
+              <p className="mt-1 text-xs text-slate-400">
+                {hasVariants ? "Total of the variants below." : "Adjust stock from Inventory."}
+              </p>
             </div>
             <label className={label}>
               Category
@@ -195,6 +328,22 @@ export default function EditProductPage({
               />
             </label>
           </div>
+
+          <VariantsEditor rows={variants} onChange={changeVariants} productPrice={selling} />
+
+          {convertingWithStock && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              This product currently has {stockQuantity} units. Once it has variants, its stock
+              becomes the total of the variants&apos; starting stock — the first variant has been
+              pre-filled with {stockQuantity} so nothing is lost.
+            </p>
+          )}
+          {removingAllVariants && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Removing every variant sets this product&apos;s stock to 0. Restock it from
+              Inventory afterwards.
+            </p>
+          )}
 
           {error && <p className="text-sm text-red-600">{error}</p>}
         </div>
