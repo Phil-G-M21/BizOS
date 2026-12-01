@@ -3,6 +3,10 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError, isNotFound } from "@/lib/errors";
+import { emailError } from "@/lib/validation";
+import { ErrorNotice, LoadingState, Spinner } from "@/components/feedback";
 
 export default function EditCustomerPage({
   params,
@@ -21,23 +25,28 @@ export default function EditCustomerPage({
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Bumped by "Try again" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
 
+  function retryLoad() {
+    setLoadError(null);
+    setRetrying(true);
+    setReloadKey((k) => k + 1);
+  }
+
+  // The form is only shown once the customer has loaded, so a failed load
+  // can never be saved back over the real record as blank fields.
   useEffect(() => {
     async function load() {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.push("/login");
+      const lookup = await lookupBusiness(supabase);
+      if (lookup.status === "redirect") {
+        router.push(lookup.to);
         return;
       }
-
-      const { data: businesses } = await supabase
-        .from("businesses")
-        .select("id")
-        .order("created_at", { ascending: true })
-        .limit(1);
-      const business = businesses?.[0];
-      if (!business) {
-        router.push("/onboarding");
+      if (lookup.status === "error") {
+        setLoadError(lookup.message);
         return;
       }
 
@@ -45,11 +54,15 @@ export default function EditCustomerPage({
         .from("customers")
         .select("id, name, phone, email, address, notes")
         .eq("id", id)
-        .eq("business_id", business.id)
+        .eq("business_id", lookup.businessId)
         .single();
 
-      if (fetchError || !customer) {
+      if (isNotFound(fetchError)) {
         router.push("/customers");
+        return;
+      }
+      if (fetchError || !customer) {
+        setLoadError(friendlyError(fetchError, "Couldn't load this customer."));
         return;
       }
 
@@ -60,24 +73,36 @@ export default function EditCustomerPage({
       setNotes(customer.notes ?? "");
       setLoading(false);
     }
-    load();
+    load().finally(() => setRetrying(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, reloadKey]);
 
   async function save() {
+    if (saving) return;
+    if (!name.trim()) {
+      setError("Enter the customer's name.");
+      return;
+    }
+    const invalidEmail = emailError(email);
+    if (invalidEmail) {
+      setError(invalidEmail);
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
     const { error: updateError } = await supabase
       .from("customers")
-      .update({ name, phone, email, address, notes })
+      .update({ name: name.trim(), phone, email: email.trim(), address, notes })
       .eq("id", id);
 
-    setSaving(false);
     if (updateError) {
-      setError(updateError.message);
+      setSaving(false);
+      setError(friendlyError(updateError));
       return;
     }
+    // Leave `saving` on while navigating so the button can't be re-pressed.
     router.push("/customers");
     router.refresh();
   }
@@ -87,7 +112,13 @@ export default function EditCustomerPage({
   const label = "block text-sm font-medium text-slate-700";
 
   if (loading) {
-    return <p className="text-sm text-slate-500">Loading...</p>;
+    return loadError ? (
+      <div className="max-w-lg">
+        <ErrorNotice message={loadError} onRetry={retryLoad} retrying={retrying} />
+      </div>
+    ) : (
+      <LoadingState label="Loading customer..." />
+    );
   }
 
   return (
@@ -95,7 +126,7 @@ export default function EditCustomerPage({
       <div className="mb-5">
         <div className="text-sm font-medium text-slate-500">Customers</div>
         <h1 className="text-2xl font-bold text-slate-900">Edit customer</h1>
-        <p className="mt-1 text-sm text-slate-500">Update this customer's details.</p>
+        <p className="mt-1 text-sm text-slate-500">Update this customer&apos;s details.</p>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -152,7 +183,7 @@ export default function EditCustomerPage({
             />
           </label>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -164,9 +195,10 @@ export default function EditCustomerPage({
           </button>
           <button
             onClick={save}
-            disabled={saving || !name}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            disabled={saving || !name.trim()}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
+            {saving && <Spinner />}
             {saving ? "Saving..." : "Save changes"}
           </button>
         </div>

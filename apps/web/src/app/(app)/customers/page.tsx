@@ -1,15 +1,18 @@
 import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import { CustomerGrid } from "./customer-grid";
 
 export default async function CustomersPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: customers } = await supabase
+  const { data: customers, error } = await supabase
     .from("customers")
     .select("id, name, phone, email, address, notes")
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
+  // A failed load must not render as "No customers yet".
+  if (error) throwLoadError("customers", error);
 
   const rows = customers ?? [];
 

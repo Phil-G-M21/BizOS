@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
+import { emailError } from "@/lib/validation";
+import { ErrorNotice, Spinner } from "@/components/feedback";
 
 export default function NewCustomerPage() {
   const router = useRouter();
@@ -17,40 +21,46 @@ export default function NewCustomerPage() {
   const [loading, setLoading] = useState(false);
 
   async function save() {
-    setLoading(true);
-    setError(null);
-
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) {
-      router.push("/login");
+    if (loading) return;
+    if (!name.trim()) {
+      setError("Enter the customer's name.");
+      return;
+    }
+    const invalidEmail = emailError(email);
+    if (invalidEmail) {
+      setError(invalidEmail);
       return;
     }
 
-    const { data: businesses } = await supabase
-      .from("businesses")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1);
-    const business = businesses?.[0];
-    if (!business) {
-      router.push("/onboarding");
+    setLoading(true);
+    setError(null);
+
+    const lookup = await lookupBusiness(supabase);
+    if (lookup.status === "redirect") {
+      router.push(lookup.to);
+      return;
+    }
+    if (lookup.status === "error") {
+      setLoading(false);
+      setError(lookup.message);
       return;
     }
 
     const { error } = await supabase.from("customers").insert({
-      business_id: business.id,
-      name,
+      business_id: lookup.businessId,
+      name: name.trim(),
       phone,
-      email,
+      email: email.trim(),
       address,
       notes,
     });
 
-    setLoading(false);
     if (error) {
-      setError(error.message);
+      setLoading(false);
+      setError(friendlyError(error));
       return;
     }
+    // Leave `loading` on while navigating so the button can't be re-pressed.
     router.push("/customers");
     router.refresh();
   }
@@ -121,7 +131,7 @@ export default function NewCustomerPage() {
             />
           </label>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -133,9 +143,10 @@ export default function NewCustomerPage() {
           </button>
           <button
             onClick={save}
-            disabled={loading || !name}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            disabled={loading || !name.trim()}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
+            {loading && <Spinner />}
             {loading ? "Saving..." : "Save customer"}
           </button>
         </div>

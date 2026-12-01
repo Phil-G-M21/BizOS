@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireBusiness } from "@/lib/business";
+import { isNotFound, throwLoadError } from "@/lib/errors";
 import { splitOrders } from "@/lib/analytics";
 import { DeleteButton } from "../delete-button";
 
@@ -58,16 +59,18 @@ export default async function CustomerDetailPage({
     .eq("business_id", business.id)
     .single();
 
-  if (error || !customer) {
-    redirect("/customers");
-  }
+  // Only a genuine "no such customer" goes back to the list.
+  if (isNotFound(error)) redirect("/customers");
+  if (error || !customer) throwLoadError("this customer", error);
 
-  const { data: orders } = await supabase
+  const { data: orders, error: ordersError } = await supabase
     .from("orders")
     .select("id, status, total, created_at")
     .eq("customer_id", id)
     .eq("business_id", business.id)
     .order("created_at", { ascending: false });
+  // Otherwise the stats below would show 0 orders / GH₵0 as if real.
+  if (ordersError) throwLoadError("this customer's orders", ordersError);
   const orderRows = orders ?? [];
 
   const { fulfilled, totalRevenue } = splitOrders(orderRows);

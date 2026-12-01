@@ -55,3 +55,10 @@ export function collect<K extends string>(
   }
   return { ok: true, values };
 }
+
+// Loose sanity check for an optional email field (blank is allowed).
+export function emailError(raw: string): string | null {
+  const email = raw.trim();
+  if (!email) return null;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? null : "Enter a valid email address.";
+}
