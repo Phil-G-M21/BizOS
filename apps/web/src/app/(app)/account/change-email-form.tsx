@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
+import { emailError } from "@/lib/validation";
 
 const field =
   "mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
@@ -15,14 +17,20 @@ export function ChangeEmailForm({ currentEmail }: { currentEmail: string }) {
   const [saving, setSaving] = useState(false);
 
   async function save() {
+    if (saving) return;
+    const invalid = emailError(email) ?? (email.trim() ? null : "Enter an email address.");
+    if (invalid) {
+      setStatus({ type: "error", message: invalid });
+      return;
+    }
     setSaving(true);
     setStatus(null);
 
-    const { error } = await supabase.auth.updateUser({ email });
+    const { error } = await supabase.auth.updateUser({ email: email.trim() });
 
     setSaving(false);
     if (error) {
-      setStatus({ type: "error", message: error.message });
+      setStatus({ type: "error", message: friendlyError(error) });
       return;
     }
     setStatus({
@@ -60,7 +68,7 @@ export function ChangeEmailForm({ currentEmail }: { currentEmail: string }) {
       <div className="mt-6 flex justify-end">
         <button
           onClick={save}
-          disabled={saving || !email}
+          disabled={saving || !email.trim()}
           className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
         >
           {saving ? "Saving..." : "Update email"}

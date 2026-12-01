@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 
 const field =
   "mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-normal outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
@@ -16,6 +17,7 @@ export function ChangePasswordForm() {
   const [saving, setSaving] = useState(false);
 
   async function save() {
+    if (saving) return;
     setStatus(null);
 
     if (password !== confirmPassword) {
@@ -28,7 +30,7 @@ export function ChangePasswordForm() {
     setSaving(false);
 
     if (error) {
-      setStatus({ type: "error", message: error.message });
+      setStatus({ type: "error", message: friendlyError(error) });
       return;
     }
     setStatus({ type: "success", message: "Password updated." });

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
 
 const REGIONS = ["Ashanti", "Greater Accra", "Western", "Eastern", "Central", "Northern", "Volta", "Other"];
 const CATEGORIES = ["Fashion", "Beauty", "Electronics", "Food", "Shoes", "Cosmetics", "Home", "Other"];
@@ -38,18 +39,23 @@ export function BusinessDetailsForm({
   const [saving, setSaving] = useState(false);
 
   async function save() {
+    if (saving) return;
+    if (!name.trim()) {
+      setStatus({ type: "error", message: "Enter your business name." });
+      return;
+    }
     setSaving(true);
     setStatus(null);
 
     const { error } = await supabase
       .from("businesses")
-      .update({ name, region, city, category, whatsapp: whatsapp || null })
+      .update({ name: name.trim(), region, city, category, whatsapp: whatsapp || null })
       .eq("id", businessId)
       .eq("owner_id", ownerId);
 
     setSaving(false);
     if (error) {
-      setStatus({ type: "error", message: error.message });
+      setStatus({ type: "error", message: friendlyError(error) });
       return;
     }
     setStatus({ type: "success", message: "Business details saved." });
@@ -115,7 +121,7 @@ export function BusinessDetailsForm({
       <div className="mt-6 flex justify-end">
         <button
           onClick={save}
-          disabled={saving || !name}
+          disabled={saving || !name.trim()}
           className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
         >
           {saving ? "Saving..." : "Save changes"}
