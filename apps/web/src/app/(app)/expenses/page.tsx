@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import { DeleteButton } from "./delete-button";
 
 const cedis = (n: number) => "GH₵" + Number(n).toLocaleString();
@@ -15,12 +16,14 @@ const formatDate = (iso: string) =>
 export default async function ExpensesPage() {
   const { supabase, business } = await requireBusiness();
 
-  const { data: expenses } = await supabase
+  const { data: expenses, error } = await supabase
     .from("expenses")
     .select("id, title, category, amount, spent_on, note")
     .eq("business_id", business.id)
     .order("spent_on", { ascending: false })
     .order("created_at", { ascending: false });
+  // A failed load must not render as "No expenses yet" / GH₵0 spent.
+  if (error) throwLoadError("expenses", error);
 
   const rows = expenses ?? [];
   const totalSpent = rows.reduce((sum, e) => sum + Number(e.amount), 0);

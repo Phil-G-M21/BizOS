@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { lookupBusiness } from "@/lib/client-business";
+import { friendlyError } from "@/lib/errors";
+import { parseAmount } from "@/lib/validation";
+import { ErrorNotice, Spinner } from "@/components/feedback";
 
 const CATEGORIES = [
   "Advertising",
@@ -29,40 +33,55 @@ export default function NewExpensePage() {
   const [loading, setLoading] = useState(false);
 
   async function save() {
-    setLoading(true);
-    setError(null);
-
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user) {
-      router.push("/login");
+    // A double-submitted expense would be recorded twice.
+    if (loading) return;
+    if (!title.trim()) {
+      setError("Enter what the expense was for.");
+      return;
+    }
+    const parsedAmount = parseAmount(amount, "Amount", { required: true });
+    if (!parsedAmount.ok) {
+      setError(parsedAmount.error);
+      return;
+    }
+    if (parsedAmount.value <= 0) {
+      setError("Enter an amount greater than 0.");
+      return;
+    }
+    if (!spentOn) {
+      setError("Choose the date it was spent.");
       return;
     }
 
-    const { data: businesses } = await supabase
-      .from("businesses")
-      .select("id")
-      .order("created_at", { ascending: true })
-      .limit(1);
-    const business = businesses?.[0];
-    if (!business) {
-      router.push("/onboarding");
+    setLoading(true);
+    setError(null);
+
+    const lookup = await lookupBusiness(supabase);
+    if (lookup.status === "redirect") {
+      router.push(lookup.to);
+      return;
+    }
+    if (lookup.status === "error") {
+      setLoading(false);
+      setError(lookup.message);
       return;
     }
 
     const { error } = await supabase.from("expenses").insert({
-      business_id: business.id,
-      title,
+      business_id: lookup.businessId,
+      title: title.trim(),
       category,
-      amount: Number(amount) || 0,
+      amount: parsedAmount.value,
       spent_on: spentOn,
       note: note.trim() || null,
     });
 
-    setLoading(false);
     if (error) {
-      setError(error.message);
+      setLoading(false);
+      setError(friendlyError(error));
       return;
     }
+    // Leave `loading` on while navigating so the button can't be re-pressed.
     router.push("/expenses");
     router.refresh();
   }
@@ -132,7 +151,7 @@ export default function NewExpensePage() {
             />
           </label>
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} />}
         </div>
 
         <div className="mt-6 flex justify-end gap-3">
@@ -144,9 +163,10 @@ export default function NewExpensePage() {
           </button>
           <button
             onClick={save}
-            disabled={loading || !title || !spentOn}
-            className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            disabled={loading || !title.trim() || !spentOn}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
           >
+            {loading && <Spinner />}
             {loading ? "Saving..." : "Save expense"}
           </button>
         </div>
