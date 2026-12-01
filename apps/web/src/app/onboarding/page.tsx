@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import {
   BriefcaseBusiness,
   FolderClosed,
@@ -45,27 +47,56 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(false);
 
   async function handleSave() {
+    if (loading) return;
+    if (!name.trim()) {
+      setError("Enter your business name.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
-    const { data: userData } = await supabase.auth.getUser();
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError && isAuthRetryableFetchError(userError)) {
+      setLoading(false);
+      setError(friendlyError(userError));
+      return;
+    }
     const user = userData.user;
     if (!user) {
       router.push("/login");
       return;
     }
 
+    // Never create a second business: if one already exists (e.g. the user
+    // was sent here after a failed request, or a previous save went through
+    // but its response was lost), go to the dashboard instead.
+    const { data: existing, error: existingError } = await supabase
+      .from("businesses")
+      .select("id")
+      .limit(1);
+    if (existingError) {
+      setLoading(false);
+      setError(friendlyError(existingError));
+      return;
+    }
+    if (existing && existing.length > 0) {
+      router.push("/dashboard");
+      router.refresh();
+      return;
+    }
+
     const { error } = await supabase.from("businesses").insert({
       owner_id: user.id,
-      name,
+      name: name.trim(),
       category,
       region,
       city,
     });
 
-    setLoading(false);
     if (error) {
-      setError(error.message);
+      setLoading(false);
+      setError(friendlyError(error));
       return;
     }
     router.push("/dashboard");
