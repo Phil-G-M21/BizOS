@@ -1,4 +1,5 @@
 import { requireBusiness } from "@/lib/business";
+import { throwLoadError } from "@/lib/errors";
 import { RecordPayment } from "./record-payment";
 
 const cedis = (n: number) => "GH₵" + Number(n).toLocaleString();
@@ -21,7 +22,8 @@ const STATUS_STYLES: Record<string, string> = {
 export default async function PaymentsPage() {
   const { supabase, business } = await requireBusiness();
 
-  const [{ data: orders }, { data: payments }] = await Promise.all([
+  const [{ data: orders, error: ordersError }, { data: payments, error: paymentsError }] =
+    await Promise.all([
     supabase
       .from("orders")
       .select("id, status, total, created_at, customers(name)")
@@ -33,6 +35,9 @@ export default async function PaymentsPage() {
       .eq("business_id", business.id)
       .order("created_at", { ascending: true }),
   ]);
+  // A failed payments load would otherwise show every order as "Unpaid".
+  if (ordersError) throwLoadError("orders", ordersError);
+  if (paymentsError) throwLoadError("payments", paymentsError);
 
   const orderRows = orders ?? [];
   const paymentRows = payments ?? [];

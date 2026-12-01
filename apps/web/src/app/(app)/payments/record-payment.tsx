@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyError } from "@/lib/errors";
+import { parseAmount } from "@/lib/validation";
+import { ActionButton } from "@/components/action-button";
+import { ErrorNotice, Spinner } from "@/components/feedback";
 
 type Payment = {
   id: string;
@@ -46,8 +50,15 @@ export function RecordPayment({
   const [saving, setSaving] = useState(false);
 
   async function save() {
-    const amt = Number(amount);
-    if (!amt || amt <= 0) {
+    // A double-submitted payment would be recorded twice.
+    if (saving) return;
+    const parsed = parseAmount(amount, "Amount", { required: true });
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    const amt = parsed.value;
+    if (amt <= 0) {
       setError("Enter an amount greater than 0.");
       return;
     }
@@ -65,18 +76,14 @@ export function RecordPayment({
 
     setSaving(false);
     if (insertError) {
-      setError(insertError.message);
+      // Includes the DB fulfilment guard's message when this payment would
+      // mark an order with an unresolved variant line as paid.
+      setError(friendlyError(insertError));
       return;
     }
 
     setAmount("");
     setNote("");
-    router.refresh();
-  }
-
-  async function del(id: string) {
-    if (!confirm("Delete this payment?")) return;
-    await supabase.from("payments").delete().eq("id", id);
     router.refresh();
   }
 
@@ -105,13 +112,14 @@ export function RecordPayment({
                   </span>
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
                     <span className="text-xs text-slate-400">{formatDate(p.created_at)}</span>
-                    <button
-                      type="button"
-                      onClick={() => del(p.id)}
+                    <ActionButton
+                      confirmText="Delete this payment?"
+                      pendingLabel="Deleting..."
+                      run={() => supabase.from("payments").delete().eq("id", p.id)}
                       className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
                     >
                       Delete
-                    </button>
+                    </ActionButton>
                   </div>
                 </div>
               ))}
@@ -146,13 +154,14 @@ export function RecordPayment({
               type="button"
               onClick={save}
               disabled={saving}
-              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
             >
+              {saving && <Spinner />}
               {saving ? "Saving..." : "Save"}
             </button>
           </div>
 
-          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+          {error && <ErrorNotice message={error} className="mt-2" />}
         </div>
       )}
     </div>
